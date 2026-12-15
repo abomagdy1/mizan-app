@@ -11,7 +11,7 @@
   'use strict';
 
   const MINOR = 100; // قرش في الجنيه
-  const VERSION = 1;
+  const VERSION = 2;
 
   /* ------------------------------------------------------------------ */
   /* أدوات عامة                                                          */
@@ -195,7 +195,8 @@
       budgets: [],
       goals: [],
       recurring: [],
-      audit: []
+      audit: [],
+      notes: {}
     };
   }
 
@@ -212,6 +213,9 @@
     ['accounts', 'categories', 'transactions', 'debts', 'budgets', 'goals', 'recurring', 'audit'].forEach(function (k) {
       if (!Array.isArray(out[k])) out[k] = [];
     });
+    // ترحيل: النسخ القديمة (v1) مكنش فيها يوميات ولا ملاحظات. بنضيفها من غير ما نلمس أي بيانات.
+    if (!out.notes || typeof out.notes !== 'object' || Array.isArray(out.notes)) out.notes = {};
+    out.version = VERSION;
     return out;
   }
 
@@ -1215,8 +1219,164 @@
     return { warnings: warnings, recommendations: recs };
   }
 
+  /* ------------------------------------------------------------------ */
+  /* اليوميات: يوم ← أسبوع ← شهر ← سنة                                    */
+  /* ------------------------------------------------------------------ */
+
+  function pad2(n) { return n < 10 ? '0' + n : String(n); }
+
+  function isoDate(dt) {
+    return dt.getUTCFullYear() + '-' + pad2(dt.getUTCMonth() + 1) + '-' + pad2(dt.getUTCDate());
+  }
+
+  // أسبوع ISO: يبدأ الاثنين، والأسبوع اللي فيه 1 يناير ينتمي للسنة الجديدة لو فيه 4 أيام منها.
+  function isoWeek(dateISO) {
+    const p = String(dateISO).split('-').map(Number);
+    const dt = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+    const dayNum = dt.getUTCDay() || 7;
+    dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+    const yearStart = Date.UTC(dt.getUTCFullYear(), 0, 1);
+    const week = Math.ceil(((dt.getTime() - yearStart) / 86400000 + 1) / 7);
+    return dt.getUTCFullYear() + '-W' + pad2(week);
+  }
+
+  function weekRange(dateISO) {
+    const p = String(dateISO).split('-').map(Number);
+    const dt = new Date(Date.UTC(p[0], p[1] - 1, p[2]));
+    const dayNum = dt.getUTCDay() || 7;
+    const monday = new Date(dt.getTime());
+    monday.setUTCDate(monday.getUTCDate() - (dayNum - 1));
+    const sunday = new Date(monday.getTime());
+    sunday.setUTCDate(monday.getUTCDate() + 6);
+    return { from: isoDate(monday), to: isoDate(sunday), key: isoWeek(dateISO) };
+  }
+
+  function yearRange(year) {
+    const y = String(year);
+    return { from: y + '-01-01', to: y + '-12-31' };
+  }
+
+  function daySummary(state, date) {
+    const s = ensureShape(state);
+    const sum = summary(s, date, date);
+    return {
+      date: date, income: sum.income, expenses: sum.expenses, net: sum.net,
+      count: sum.count, transfers: sum.transfers, byCategory: sum.byCategory, txns: sum.txns
+    };
+  }
+
+  function rangeTotals(state, range) {
+    const sum = summary(state, range.from, range.to);
+    return {
+      from: range.from, to: range.to,
+      income: sum.income, expenses: sum.expenses, net: sum.net,
+      count: sum.count, transfers: sum.transfers
+    };
+  }
+
+  // نفس المعاملة بتدخل مرة واحدة بس في كل مستوى، لأن كل مستوى بيتحسب من نفس السجل بنطاق تاريخ.
+  function rollups(state, date) {
+    const w = weekRange(date);
+    const m = monthRange(monthKey(date));
+    const y = yearRange(String(date).slice(0, 4));
+    return {
+      day: Object.assign(rangeTotals(state, { from: date, to: date }), { key: date }),
+      week: Object.assign(rangeTotals(state, w), { key: w.key }),
+      month: Object.assign(rangeTotals(state, m), { key: monthKey(date) }),
+      year: Object.assign(rangeTotals(state, y), { key: String(date).slice(0, 4) })
+    };
+  }
+
+  function savedOnDay(state, date) {
+    const s = ensureShape(state);
+    const savingsIds = s.accounts.filter(function (a) { return a.type === 'savings'; }).map(function (a) { return a.id; });
+    return activeTxns(s).filter(function (t) {
+      return t.date === date && t.type === 'transfer' &&
+        (savingsIds.indexOf(t.toAccountId) !== -1 || !!t.goalId);
+    }).reduce(function (x, t) { return x + t.amount; }, 0);
+  }
+
+  // مؤشر يوم من 100، بعوامله وشرحه — مش رقم غامض.
+  function dayScore(state, date) {
+    const s = ensureShape(state);
+    const d = daySummary(s, date);
+    const m = monthKey(date);
+    const bs = budgetStatus(s, m);
+    const allowance = bs.total ? Math.round(bs.total / daysInMonth(m)) : 0;
+    const parts = [];
+
+    let flow;
+    if (!d.count) flow = 0;
+    else if (d.net > 0) flow = 40;
+    else if (d.net === 0) flow = 25;
+    else flow = Math.max(0, Math.round(40 - Math.min(1, Math.abs(d.net) / Math.max(1, d.expenses)) * 40));
+    parts.push({
+      key: 'flow', label: 'التدفق', score: flow, max: 40,
+      detail: !d.count ? 'مفيش حركات مسجلة'
+        : (d.net >= 0 ? 'اليوم موجب ' + fmtMoney(d.net) : 'اليوم سالب ' + fmtMoney(-d.net))
+    });
+
+    let budg;
+    if (!d.count) budg = 0;
+    else if (!allowance) budg = 15;
+    else if (d.expenses <= allowance) budg = 30;
+    else budg = Math.max(0, Math.round(30 * (1 - Math.min(1, (d.expenses - allowance) / allowance))));
+    parts.push({
+      key: 'budget', label: 'الميزانية اليومية', score: budg, max: 30,
+      detail: !allowance ? 'مفيش ميزانية شهرية محددة'
+        : (d.expenses <= allowance ? 'صرفت ' + fmtMoney(d.expenses) + ' من ' + fmtMoney(allowance)
+          : 'زيادة ' + fmtMoney(d.expenses - allowance) + ' عن المسموح اليومي')
+    });
+
+    const rec = d.count ? 15 : 0;
+    parts.push({ key: 'record', label: 'التسجيل', score: rec, max: 15, detail: d.count ? d.count + ' حركة مسجلة' : 'مفيش تسجيل' });
+
+    const saved = savedOnDay(s, date);
+    const sav = saved > 0 ? 15 : 0;
+    parts.push({ key: 'save', label: 'الادخار', score: sav, max: 15, detail: saved > 0 ? 'ادخرت ' + fmtMoney(saved) : 'مفيش ادخار' });
+
+    const score = parts.reduce(function (x, p) { return x + p.score; }, 0);
+    return { date: date, score: score, parts: parts, hasData: !!d.count };
+  }
+
+  function journalDays(state, month) {
+    const s = ensureShape(state);
+    const r = monthRange(month);
+    const n = daysInMonth(month);
+    const out = [];
+    for (let i = 1; i <= n; i++) {
+      const date = month + '-' + pad2(i);
+      const d = daySummary(s, date);
+      out.push({
+        date: date,
+        income: d.income, expenses: d.expenses, net: d.net, count: d.count,
+        score: d.count ? dayScore(s, date).score : null,
+        note: (s.notes && s.notes[date]) || ''
+      });
+    }
+    return out;
+  }
+
+  function setNote(state, date, text) {
+    const s = clone(ensureShape(state));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw new Error('تاريخ غير صالح');
+    const clean = String(text || '').slice(0, 2000);
+    if (clean.trim()) s.notes[date] = clean; else delete s.notes[date];
+    s.updatedAt = nowISO();
+    return { state: s, date: date, note: clean };
+  }
+
   return {
     MINOR: MINOR,
+    isoWeek: isoWeek,
+    weekRange: weekRange,
+    yearRange: yearRange,
+    daySummary: daySummary,
+    rollups: rollups,
+    dayScore: dayScore,
+    journalDays: journalDays,
+    setNote: setNote,
+    rangeTotals: rangeTotals,
     VERSION: VERSION,
     uid: uid,
     todayISO: todayISO,
