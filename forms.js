@@ -229,6 +229,11 @@
   };
 
   /* ---------------- تصدير ---------------- */
+  A['ana-range'] = function (el, id) {
+    C.anaMonths = Number(id) === 12 ? 12 : 6;
+    C.render();
+  };
+
   A['export-csv'] = function () {
     const m = C.month;
     const r = E.monthRange(m);

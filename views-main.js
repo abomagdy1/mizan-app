@@ -147,26 +147,63 @@
     html: function () {
       const s = C.state;
       const m = C.month;
+      const today = E.todayISO();
       const range = E.monthRange(m);
       const prevM = E.addMonths(m, -1);
       const prevRange = E.monthRange(prevM);
       const cur = E.monthSummary(s, m);
       const prev = E.monthSummary(s, prevM);
-      const series = E.monthlySeries(s, m, 6);
+      const n = C.anaMonths || 6;
+      const series = E.monthlySeries(s, m, n);
       const cats = E.categoryBreakdown(s, range.from, range.to, 'expense');
+      const prevCats = E.categoryBreakdown(s, prevRange.from, prevRange.to, 'expense');
       const incCats = E.categoryBreakdown(s, range.from, range.to, 'income');
-      const totalExp = cats.reduce(function (x, c) { return x + Math.abs(c.amount); }, 0) || 1;
-      const big = E.activeTxns(s)
-        .filter(function (t) { return t.type === 'expense' && E.inRange(t.date, range.from, range.to); })
-        .sort(function (a, b) { return b.amount - a.amount; }).slice(0, 5);
+      const prevMap = {};
+      prevCats.forEach(function (c) { prevMap[c.id] = Math.abs(c.amount); });
+      const totalExp = cats.reduce(function (x, c) { return x + Math.abs(c.amount); }, 0);
+      const avgDay = E.averageDailySpend(s, m, today);
+      const rate = E.savingsRate(s, m);
+      const prevRate = E.savingsRate(s, prevM);
+      const monthTxns = E.activeTxns(s).filter(function (t) { return E.inRange(t.date, range.from, range.to); });
+      const isCurrent = m === E.monthKey(today);
+      const daysTotal = E.daysInMonth(m);
+      const dayNow = Number(today.slice(8, 10));
+      const projected = isCurrent && cur.expenses > 0 ? cur.expenses + Math.round(avgDay * Math.max(0, daysTotal - dayNow)) : null;
 
       function delta(a, b) {
         if (!b) return '';
         const d = (a - b) / Math.abs(b);
         return (d >= 0 ? '+' : '') + E.fmtPct(d);
       }
+      function tile(k, v, cls, sub) {
+        return '<div class="tile"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v +
+          (sub ? '<br><small>' + sub + '</small>' : '') + '</div></div>';
+      }
 
       let html = C.monthBar();
+
+      // 1) أربع خانات سريعة
+      html += '<div class="grid-2">' +
+        tile('الصافي', C.bare(cur.net), cur.net >= 0 ? 'pos' : 'neg', cur.net >= 0 ? 'دخل أكتر من الصرف' : 'صرفت أكتر من الدخل') +
+        tile('نسبة الادخار', rate === null ? '—' : E.fmtPct(rate), rate === null ? '' : (rate >= 0 ? 'pos' : 'neg'),
+          rate === null ? 'مفيش دخل مسجل' : (prevRate === null ? 'مقارنة غير متاحة' : 'الشهر اللي فات ' + E.fmtPct(prevRate))) +
+        tile('متوسط الصرف اليومي', C.bare(avgDay), '', isCurrent ? 'على ' + dayNow + ' يوم' : 'على ' + daysTotal + ' يوم') +
+        tile('عدد الحركات', String(monthTxns.length), '', (cats.length || 0) + ' بند صرف') +
+        '</div>';
+
+      // 2) توقع آخر الشهر — حساب من المعدل الفعلي، مش رقم مخترع
+      if (projected !== null) {
+        const remaining = Math.max(0, daysTotal - dayNow);
+        html += '<div class="card"><div class="card-head"><div class="card-title">توقع آخر الشهر</div><div class="card-sub">تقدير</div></div>' +
+          '<div class="list-item"><div class="li-body"><div class="li-title">صرفت لحد النهارده</div>' +
+          '<div class="li-sub">' + dayNow + ' يوم من ' + daysTotal + '</div></div><div class="li-amount num">' + C.bare(cur.expenses) + '</div></div>' +
+          '<div class="list-item"><div class="li-body"><div class="li-title">لو كمّلت بنفس المعدل</div>' +
+          '<div class="li-sub">' + C.bare(avgDay) + ' × ' + remaining + ' يوم فاضل</div></div>' +
+          '<div class="li-amount num ' + (projected > cur.income ? 'neg' : '') + '">' + C.bare(projected) + '</div></div>' +
+          '<div class="note" style="margin-top:10px">ده تقدير حسابي من صرفك الفعلي في الشهر ده، مش رقم متوقع من أي جهة تانية. بيتغير كل يوم بتسجل فيه.</div></div>';
+      }
+
+      // 3) الشهر ضد اللي فات
       html += '<div class="card"><div class="card-head"><div class="card-title">' + C.monthLabel(m) + ' ضد ' + C.monthLabel(prevM) + '</div></div>' +
         [['الدخل', cur.income, prev.income, 'pos'], ['المصروف', cur.expenses, prev.expenses, 'neg'], ['الصافي', cur.net, prev.net, cur.net >= 0 ? 'pos' : 'neg']]
           .map(function (r) {
@@ -175,17 +212,57 @@
               '<div class="li-amount num ' + r[3] + '">' + C.bare(r[1]) + (delta(r[1], r[2]) ? ' <span style="font-size:11px;color:var(--muted)">' + delta(r[1], r[2]) + '</span>' : '') + '</div></div>';
           }).join('') + '</div>';
 
-      html += '<div class="card"><div class="card-head"><div class="card-title">صافي التدفق</div><div class="card-sub">آخر 6 شهور</div></div>' +
-        CH.lineChart(series, 'net', { label: 'صافي التدفق الشهري' }) + '</div>';
+      // 4) اتجاه صافي التدفق + التراكمي
+      let cum = 0;
+      const cumSeries = series.map(function (x) { cum += x.net; return { month: x.month, net: x.net, cum: cum }; });
+      html += '<div class="card"><div class="card-head"><div class="card-title">صافي التدفق الشهري</div><div class="card-sub">آخر ' + n + ' شهور</div></div>' +
+        '<div class="chips" style="margin-bottom:10px">' +
+        [6, 12].map(function (k) {
+          return '<button class="chip" data-action="ana-range" data-id="' + k + '" aria-pressed="' + (n === k) + '">' + k + ' شهور</button>';
+        }).join('') + '</div>' +
+        CH.lineChart(cumSeries, 'net', { label: 'صافي التدفق الشهري' }) + '</div>';
 
+      html += '<div class="card"><div class="card-head"><div class="card-title">التراكمي</div><div class="card-sub">مجموع صافي التدفق على ' + n + ' شهور</div></div>' +
+        CH.lineChart(cumSeries, 'cum', { label: 'صافي التدفق التراكمي' }) +
+        '<div class="card-sub" style="margin-top:8px">آخر نقطة: ' + C.bare(cum) + ' · ' + (cum >= 0 ? 'موجب' : 'سالب') + ' خلال الفترة دي</div></div>';
+
+      // 5) بنود الصرف + التغير عن الشهر اللي فات
       html += '<div class="card"><div class="card-head"><div class="card-title">بنود الصرف</div><div class="card-sub">' + C.fmt(totalExp) + '</div></div>' +
         (cats.length ? cats.map(function (c, i) {
-          const p = Math.abs(c.amount) / totalExp;
+          const p = Math.abs(c.amount) / (totalExp || 1);
+          const now = Math.abs(c.amount);
+          const was = prevMap[c.id] || 0;
+          let chg = '';
+          if (was) {
+            const d = (now - was) / was;
+            chg = '<span style="color:' + (d > 0 ? 'var(--neg)' : 'var(--pos)') + '">' + (d >= 0 ? '▲ +' : '▼ ') + E.fmtPct(d) + '</span>';
+          } else {
+            chg = '<span style="color:var(--muted)">جديد</span>';
+          }
           return '<div class="bar-row"><div class="br-name">' + C.esc(c.name) + '</div>' +
             '<div class="br-track"><i style="width:' + (p * 100).toFixed(1) + '%;background:' + CH.PALETTE[i % CH.PALETTE.length] + '"></i></div>' +
-            '<div class="br-val num">' + C.bare(Math.abs(c.amount)) + ' · ' + E.fmtPct(p) + '</div></div>';
+            '<div class="br-val num">' + C.bare(now) + ' · ' + E.fmtPct(p) + '<br><small style="font-size:10.5px">' + chg + '</small></div></div>';
         }).join('') : '<div class="empty">مفيش مصاريف في الشهر ده.</div>') + '</div>';
 
+      // 6) نمط أيام الأسبوع
+      const wd = [0, 0, 0, 0, 0, 0, 0];
+      monthTxns.forEach(function (t) {
+        if (t.type !== 'expense') return;
+        const p = String(t.date).split('-').map(Number);
+        wd[new Date(p[0], p[1] - 1, p[2]).getDay()] += t.amount;
+      });
+      const wdMax = Math.max.apply(null, wd.concat([1]));
+      if (wd.some(function (v) { return v > 0; })) {
+        const names = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+        html += '<div class="card"><div class="card-head"><div class="card-title">الصرف حسب يوم الأسبوع</div><div class="card-sub">' + C.monthLabel(m) + '</div></div>' +
+          wd.map(function (v, i) {
+            return '<div class="bar-row"><div class="br-name">' + names[i] + '</div>' +
+              '<div class="br-track"><i style="width:' + ((v / wdMax) * 100).toFixed(1) + '%;background:var(--accent)"></i></div>' +
+              '<div class="br-val num">' + C.bare(v) + '</div></div>';
+          }).join('') + '</div>';
+      }
+
+      // 7) مصادر الدخل
       if (incCats.length) {
         const items = incCats.map(function (c, i) { return { name: c.name, amount: c.amount, color: CH.PALETTE[i] }; });
         html += '<div class="card"><div class="card-head"><div class="card-title">مصادر الدخل</div></div>' +
@@ -195,6 +272,9 @@
           }).join('') + '</div></div>';
       }
 
+      // 8) أكبر 5 مصاريف
+      const big = monthTxns.filter(function (t) { return t.type === 'expense'; })
+        .sort(function (a, b) { return b.amount - a.amount; }).slice(0, 5);
       if (big.length) {
         html += '<div class="card"><div class="card-head"><div class="card-title">أكبر 5 مصاريف</div></div><div class="list">' +
           big.map(function (t) {
@@ -204,6 +284,17 @@
           }).join('') + '</div></div>';
       }
 
+      // 9) ملاحظات محسوبة من بياناته
+      const ins = E.insights(s, m);
+      const notes = ins.warnings.concat(ins.recommendations);
+      if (notes.length) {
+        html += '<div class="card"><div class="card-head"><div class="card-title">ملاحظات على الشهر</div></div>' +
+          notes.map(function (t) {
+            return '<div class="note ' + (ins.warnings.indexOf(t) !== -1 ? 'bad' : 'ok') + '" style="margin-bottom:8px">' + C.esc(t) + '</div>';
+          }).join('') + '</div>';
+      }
+
+      // 10) تصدير
       html += '<div class="card"><div class="card-head"><div class="card-title">تصدير التقرير</div></div>' +
         '<div class="card-sub">ملف CSV بكل معاملات ' + C.monthLabel(m) + '، يفتح في Excel أو Google Sheets.</div>' +
         '<div style="margin-top:12px"><button class="btn btn-block" data-action="export-csv">' + ICON.download + ' تنزيل تقرير الشهر (CSV)</button></div></div>';

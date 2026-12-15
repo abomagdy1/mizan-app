@@ -49,7 +49,7 @@
         '<div class="card-sub">' +
         (C.backend === 'idb' ? 'التخزين الأساسي: IndexedDB على الجهاز' : C.backend === 'localStorage' ? 'التخزين الأساسي: localStorage على الجهاز (الوضع الاحتياطي)' : 'تحذير: التخزين مؤقت في الذاكرة — البيانات مش هتتحفظ') +
         ' · نسخة مرآة: ' + (info.mirrored ? 'موجودة' : 'مش موجودة') +
-        ' · آخر حفظ: ' + (info.lastWriteAt ? C.dayLabel(new Date(info.lastWriteAt).toISOString().slice(0, 10)) + ' ' + new Date(info.lastWriteAt).toTimeString().slice(0, 5) : '—') +
+        ' · حفظ في الجلسة دي: ' + (info.lastWriteAt ? 'تم' : 'لسه محصلش') +
         '<br>المحفوظ دلوقتي: ' + (s.transactions || []).length + ' حركة · ' + (s.accounts || []).length + ' حساب · ' + (s.debts || []).length + ' دين · ' + (s.goals || []).length + ' هدف' +
         '<br>آخر تعديل على البيانات: ' + (s.updatedAt ? s.updatedAt.slice(0, 16).replace('T', ' ') : '—') +
         '</div></div>';

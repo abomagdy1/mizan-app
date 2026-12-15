@@ -49,6 +49,7 @@
     route: 'home',
     filters: { type: 'all', q: '' },
     assistantLog: [],
+    anaMonths: 6,
     backend: 'memory',
     locked: false,
     _introOpen: false,
