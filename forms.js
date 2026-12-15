@@ -66,7 +66,7 @@
     C.openSheet('<h2 id="sheet-title">' + (isExp ? 'مصروف جديد' : 'دخل جديد') + '</h2>' +
       '<div class="sheet-sub">' + (isExp ? 'كل مبلغ بيتخصم من الحساب اللي تختاره' : 'كل مبلغ بيتضاف للحساب اللي تختاره') + '</div>' +
       F.field('المبلغ (ج.م)', 'f-amount', F.amountInput('f-amount')) +
-      F.field('التاريخ', 'f-date', F.dateInput('f-date')) +
+      F.field('التاريخ', 'f-date', F.dateInput('f-date', C.prefillDate || E.todayISO())) +
       F.field('الحساب', 'f-acc', '<select class="input" id="f-acc">' + F.accountOptions(isExp ? 'acc-cash' : 'acc-cash') + '</select>') +
       F.field('التصنيف', 'f-cat', '<select class="input" id="f-cat">' + F.categoryOptions(isExp ? 'expense' : 'income') + '</select>') +
       F.field('ملاحظة (اختياري)', 'f-note', F.input('f-note', 'type="text" maxlength="120" placeholder="' + (isExp ? 'سوبرماركت، بنزين…' : 'راتب الشهر…') + '"')) +
@@ -88,6 +88,7 @@
         opId: E.uid('op')
       });
       C.closeSheet();
+      C.prefillDate = null;
       C.commit(res.state, (type === 'expense' ? 'تم تسجيل مصروف ' : 'تم تسجيل دخل ') + C.fmt(amount));
     } catch (e) { C.toast(e.message, 'bad'); }
   };
@@ -268,6 +269,45 @@
     C.assistantLog.push({ role: 'bot', text: answer });
     C.render();
   }
+
+  /* ---------------- اليوميات ---------------- */
+  A['pick-day'] = function (el, date) {
+    C.journalDate = date;
+    if (E.monthKey(date) !== C.month) C.month = E.monthKey(date);
+    C.render();
+  };
+  A['journal-filter'] = function (el, id) { C.journalFilter = id; C.render(); };
+  A['day-add'] = function (el, date) {
+    C.prefillDate = date;
+    C.openSheet('<h2 id="sheet-title">حركة في ' + C.dayLabel(date) + '</h2>' +
+      '<div class="sheet-sub">اختار النوع — التاريخ هيتحدد على ' + date + '</div>' +
+      '<button class="btn btn-block" style="margin-bottom:8px;justify-content:flex-start" data-action="new-txn" data-id="expense">' +
+      '<span class="li-icon exp" style="width:30px;height:30px;border-radius:9px">↑</span> مصروف</button>' +
+      '<button class="btn btn-block" style="margin-bottom:8px;justify-content:flex-start" data-action="new-txn" data-id="income">' +
+      '<span class="li-icon inc" style="width:30px;height:30px;border-radius:9px">↓</span> دخل</button>' +
+      '<button class="btn btn-block" style="justify-content:flex-start" data-action="add-transfer">' +
+      '<span class="li-icon trf" style="width:30px;height:30px;border-radius:9px">⇄</span> تحويل</button>');
+  };
+  A['day-score'] = function (el, date) {
+    const d = E.dayScore(C.state, date);
+    C.openSheet('<h2 id="sheet-title">درجة يوم ' + C.dayLabel(date) + '</h2>' +
+      '<div class="sheet-sub">' + d.score + ' من 100 — من 4 عوامل واضحة</div>' +
+      d.parts.map(function (p) {
+        const pct = p.score / p.max;
+        return '<div style="margin-bottom:14px"><div class="progress-meta" style="margin:0 0 5px"><span>' + p.label + '</span><span class="num">' + p.score + ' / ' + p.max + '</span></div>' +
+          '<div class="progress ' + (pct >= 0.7 ? '' : pct >= 0.4 ? 'watch' : 'over') + '"><i style="width:' + (pct * 100).toFixed(0) + '%"></i></div>' +
+          '<div class="card-sub" style="margin-top:4px">' + C.esc(p.detail) + '</div></div>';
+      }).join('') +
+      '<div class="note">الدرجة دي أداة تعليمية بتاعتك انت، مش تقييم خارجي.</div>' +
+      '<div class="sheet-actions" style="margin-top:10px"><button class="btn" data-action="close-sheet">إغلاق</button></div>');
+  };
+  A['save-note'] = function (el, date) {
+    const t = document.getElementById('day-note');
+    try {
+      const res = E.setNote(C.state, date, t ? t.value : '');
+      C.commit(res.state, res.note ? 'تم حفظ ملاحظة اليوم' : 'تم مسح الملاحظة');
+    } catch (e) { C.toast(e.message, 'bad'); }
+  };
 
   A['close-sheet'] = function () { C.closeSheet(); };
   A['back'] = function () { C.go('more'); };

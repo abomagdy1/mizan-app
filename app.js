@@ -20,6 +20,7 @@
     left: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>',
     right: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
     back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
+    calendar: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 9.5h17M8 3.5v3M16 3.5v3"/><circle cx="8.5" cy="13.5" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="13.5" r="1" fill="currentColor" stroke="none"/><circle cx="15.5" cy="13.5" r="1" fill="currentColor" stroke="none"/></svg>',
     gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4a2 2 0 1 1 4 0 1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 21 11a2 2 0 1 1 0 4 1.7 1.7 0 0 0-1.6 0z"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.9 13h9.2l.9-13"/></svg>',
     edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
@@ -161,7 +162,7 @@
         '<button class="icon-btn" data-action="go" data-route="settings" aria-label="الإعدادات">' + ICON.gear + '</button>';
 
       const nav = document.getElementById('nav');
-      const items = [['home', 'الرئيسية', ICON.home], ['txns', 'المعاملات', ICON.list], ['budget', 'الميزانية', ICON.pie], ['analytics', 'التحليلات', ICON.chart], ['more', 'المزيد', ICON.more]];
+      const items = [['home', 'الرئيسية', ICON.home], ['journal', 'يومياتي', ICON.calendar], ['txns', 'المعاملات', ICON.list], ['budget', 'الميزانية', ICON.pie], ['analytics', 'التحليلات', ICON.chart], ['more', 'المزيد', ICON.more]];
       nav.innerHTML = items.map(function (it) {
         const active = core.route === it[0] || (it[0] === 'more' && isSub);
         return '<button class="nav-item" data-action="go" data-route="' + it[0] + '"' + (active ? ' aria-current="page"' : '') + '>' +
@@ -170,12 +171,12 @@
 
       const fab = document.getElementById('fab');
       fab.innerHTML = ICON.plus;
-      const noFab = ['assistant', 'settings', 'backup', 'about', 'health', 'analytics'].indexOf(core.route) !== -1;
+      const noFab = ['assistant', 'settings', 'backup', 'about', 'health', 'analytics', 'journal'].indexOf(core.route) !== -1;
       fab.style.display = noFab ? 'none' : 'grid';
     },
     subTitle: function () {
       return ({
-        accounts: 'الحسابات', debts: 'الديون', goals: 'الأهداف', recurring: 'المتكررة',
+        accounts: 'الحسابات', debts: 'الديون', goals: 'الأهداف', recurring: 'المتكررة', journal: 'يومياتي المالية',
         settings: 'الإعدادات', health: 'الصحة المالية', assistant: 'المساعد', backup: 'النسخ الاحتياطي', about: 'عن ميزان'
       })[core.route] || 'ميزان';
     },

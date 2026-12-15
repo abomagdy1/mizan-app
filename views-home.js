@@ -44,6 +44,19 @@
   window.MZ.ui.txnIcon = txnIcon;
   window.MZ.ui.amountHtml = amountHtml;
 
+  function journalCard(s) {
+    const today = E.todayISO();
+    const d = E.daySummary(s, today);
+    const sc = E.dayScore(s, today);
+    return '<div class="card"><div class="card-head"><div class="card-title">يومياتي المالية</div>' +
+      '<button class="card-link" data-action="go" data-route="journal">التقويم</button></div>' +
+      '<div class="grid-3">' +
+      '<div class="tile"><div class="k">النهارده دخل</div><div class="v pos num">' + C.bare(d.income) + '</div></div>' +
+      '<div class="tile"><div class="k">النهارده مصروف</div><div class="v neg num">' + C.bare(d.expenses) + '</div></div>' +
+      '<div class="tile"><div class="k">درجة اليوم</div><div class="v num">' + sc.score + '</div></div>' +
+      '</div></div>';
+  }
+
   window.MZ.views.home = {
     html: function () {
       const s = C.state;
@@ -104,6 +117,8 @@
           '<div class="card-sub">مفيش سقف محدد للشهر ده. حدد مبلغ وأنا أتابع الصرف وأحذرك عند 70% و85% و100%.</div>' +
           '<div style="margin-top:12px"><button class="btn btn-block" data-action="set-budget">حدد ميزانية الشهر</button></div></div>';
       }
+
+      html += journalCard(s);
 
       // الصحة المالية
       html += '<div class="card"><div class="card-head"><div class="card-title">الصحة المالية</div>' +

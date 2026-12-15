@@ -1,5 +1,5 @@
 /* MIZAN — Service Worker: كل حاجة أوفلاين بعد أول تحميل */
-const VERSION = 'mizan-flat-v1';
+const VERSION = 'mizan-v11';
 const ASSETS = [
   "./",
   "./index.html",
@@ -11,6 +11,7 @@ const ASSETS = [
   "./app.js",
   "./views-home.js",
   "./views-main.js",
+  "./views-journal.js",
   "./views-more.js",
   "./views-settings.js",
   "./forms.js",
