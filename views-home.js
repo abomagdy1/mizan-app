@@ -98,7 +98,9 @@
           ICON.download + ' اعمل نسخة مشفّرة الآن</button></div></div>';
       }
 
-      if (!all.length) {
+      const setupDone = !!(s.settings.onboarded || (s.settings.plan && (s.settings.plan.income || s.settings.plan.fixed)));
+      const hasOpening = (s.accounts || []).some(function (a) { return (a.opening || 0) !== 0; });
+      if (!all.length && (!setupDone || !hasOpening)) {
         html += '<div class="card hero"><div class="label">ابدأ من هنا</div>' +
           '<div class="big" style="font-size:24px">سجّل أرصدتك الحالية</div>' +
           '<div class="card-sub" style="margin-top:6px">ميزان مش بيفترض أرقام. دخّل فلوسك الحقيقية في كل حساب، وبعدها كل رقم في التطبيق يتحسب منها.</div>' +
