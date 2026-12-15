@@ -427,32 +427,66 @@
   /* ---------------- القفل ---------------- */
   window.MZ.forms.showLock = function () {
     const lock = document.getElementById('lock');
+    const KEY = 'mizan.pinlock.v1';
+    const MAX_FREE = 5;
     let pin = '';
-    function paint() {
+
+    function lsState() { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } }
+    function lsSet(o) { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) {} }
+    function blockedSecs() {
+      const st = lsState();
+      return st.until && st.until > Date.now() ? Math.ceil((st.until - Date.now()) / 1000) : 0;
+    }
+    function registerFail() {
+      const st = lsState();
+      const fails = (st.fails || 0) + 1;
+      let until = 0;
+      if (fails >= MAX_FREE) {
+        const wait = Math.min(900, 30 * Math.pow(2, fails - MAX_FREE));
+        until = Date.now() + wait * 1000;
+      }
+      lsSet({ fails: fails, until: until });
+      return fails;
+    }
+    function clearFails() { lsSet({ fails: 0, until: 0 }); }
+
+    function paint(msg) {
+      const wait = blockedSecs();
       lock.hidden = false;
       lock.innerHTML = '<div class="lock-mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04231d" stroke-width="2" stroke-linecap="round"><path d="M12 4v3M5 7h14M7 7l-3 6h6zM17 7l-3 6h6zM12 7v10M8 20h8"/></svg></div>' +
         '<div style="font-size:17px;font-weight:700">ميزان مقفول</div>' +
         '<div class="card-sub">ادخل الـ PIN</div>' +
         '<div class="pin-dots">' + [0, 1, 2, 3].map(function (i) { return '<i class="' + (i < pin.length ? 'on' : '') + '"></i>'; }).join('') + '</div>' +
         '<div class="pin-pad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (n) {
-          return '<button data-pin="' + n + '">' + n + '</button>';
-        }).join('') + '<button data-pin="del">⌫</button><button data-pin="0">0</button><button data-pin="ok">✓</button></div>' +
-        '<div id="pin-err" style="color:var(--neg);font-size:12.5px;min-height:18px"></div>';
+          return '<button data-pin="' + n + '"' + (wait ? ' disabled' : '') + '>' + n + '</button>';
+        }).join('') + '<button data-pin="del"' + (wait ? ' disabled' : '') + '>⌫</button>' +
+        '<button data-pin="0"' + (wait ? ' disabled' : '') + '>0</button>' +
+        '<button data-pin="ok"' + (wait ? ' disabled' : '') + '>✓</button></div>' +
+        '<div id="pin-err" style="color:var(--neg);font-size:12.5px;min-height:18px;text-align:center">' +
+        (wait ? 'محاولات كتير. استنى ' + wait + ' ثانية.' : (msg || '')) + '</div>';
       Array.prototype.forEach.call(lock.querySelectorAll('[data-pin]'), function (b) {
         b.addEventListener('click', async function () {
+          const waitNow = blockedSecs();
+          if (waitNow) { paint(); return; }
           const k = b.getAttribute('data-pin');
-          if (k === 'del') pin = pin.slice(0, -1);
-          else if (k === 'ok') {
+          if (k === 'del') { pin = pin.slice(0, -1); paint(); return; }
+          if (k === 'ok') {
+            if (pin.length < 4) { paint('PIN من 4 أرقام'); return; }
             const h = await S.hashPin(pin);
             if (h === C.state.settings.pinHash) {
+              clearFails();
               lock.hidden = true;
               C.locked = false;
               C.render();
               return;
             }
             pin = '';
-            document.getElementById('pin-err').textContent = 'PIN غلط';
-          } else if (pin.length < 4) pin += k;
+            const fails = registerFail();
+            const w = blockedSecs();
+            paint(w ? null : 'PIN غلط (' + fails + ' من ' + MAX_FREE + ')');
+            return;
+          }
+          if (pin.length < 4) pin += k;
           paint();
         });
       });

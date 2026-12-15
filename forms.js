@@ -7,16 +7,24 @@
   const ICON = C.ICON;
   const A = (window.MZ.forms.actions = window.MZ.forms.actions || {});
 
+  // أي نص جاي من المستخدم (اسم حساب، تصنيف، ملاحظة) بيتعمله escape قبل ما يدخل HTML
+  function escHtml(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+    });
+  }
+  function escAttr(v) { return escHtml(v); }
+
   const F = {
     field: function (label, id, input, hint) {
-      return '<div class="field"><label for="' + id + '">' + label + '</label>' + input +
-        (hint ? '<div class="hint">' + hint + '</div>' : '') + '</div>';
+      return '<div class="field"><label for="' + escAttr(id) + '">' + escHtml(label) + '</label>' + input +
+        (hint ? '<div class="hint">' + escHtml(hint) + '</div>' : '') + '</div>';
     },
     input: function (id, attrs) {
       return '<input class="input" id="' + id + '" ' + (attrs || '') + '>';
     },
     amountInput: function (id, value) {
-      return '<input class="input num" id="' + id + '" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" value="' + (value || '') + '">';
+      return '<input class="input num" id="' + escAttr(id) + '" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" value="' + escAttr(value || '') + '">';
     },
     dateInput: function (id, value) {
       return '<input class="input" id="' + id + '" type="date" value="' + (value || E.todayISO()) + '">';
