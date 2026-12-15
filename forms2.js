@@ -322,7 +322,8 @@
 
   A['wipe'] = function () {
     C.openSheet('<h2 id="sheet-title">مسح كل البيانات</h2>' +
-      '<div class="note bad" style="margin-bottom:14px">هيتم مسح كل المعاملات والحسابات والديون والأهداف نهائيًا من الجهاز. مفيش رجوع إلا من نسخة احتياطية.</div>' +
+      '<div class="note bad" style="margin-bottom:14px">هيتم مسح كل المعاملات والحسابات والديون والأهداف والميزانيات والملاحظات نهائيًا من الجهاز. مفيش رجوع إلا من نسخة احتياطية.</div>' +
+      '<div class="card-sub" style="margin-bottom:14px">التطبيق مش فيه أي بيانات تجريبية — كل الأرقام اللي شايفها إنت اللي دخّلتها. بعد المسح هترجع لشاشة الإعداد الأول من الأول.</div>' +
       '<div class="sheet-actions"><button class="btn" data-action="close-sheet">إلغاء</button>' +
       '<button class="btn btn-danger" data-action="confirm-wipe">امسح نهائي</button></div>');
   };
@@ -377,46 +378,176 @@
     reader.readAsText(fileEl.files[0]);
   };
 
-  /* ---------------- الشاشة الأولى ---------------- */
-  window.MZ.forms.onboarding = function (mode) {
+  /* ---------------- الإعداد الأول: 3 خطوات ببياناته الحقيقية ---------------- */
+  const SETUP_STEPS = ['الأرصدة الحالية', 'الدخل والمصاريف الثابتة', 'الميزانية والأهداف'];
+
+  function setupDraft() {
+    if (!C._setup) C._setup = {};
+    const d = C._setup;
+    if (!d.openings) d.openings = {};
+    ['income', 'fixed', 'budget', 'goalName', 'goalTarget', 'emergency'].forEach(function (k) {
+      if (d[k] === undefined) d[k] = '';
+    });
+    return d;
+  }
+
+  function readStep(step) {
+    const d = setupDraft();
+    const val = function (id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
+    if (step === 0) {
+      C.state.accounts.forEach(function (a) { if (document.getElementById('ob-' + a.id)) d.openings[a.id] = val('ob-' + a.id); });
+    } else if (step === 1) {
+      d.income = val('su-income'); d.fixed = val('su-fixed');
+    } else if (step === 2) {
+      d.budget = val('su-budget'); d.goalName = val('su-goal-name'); d.goalTarget = val('su-goal-target'); d.emergency = val('su-emergency');
+    }
+    return d;
+  }
+
+  function stepHtml(step) {
     const s = C.state;
-    const edit = mode === 'edit';
-    C._introOpen = !edit;
-    C.openSheet('<h2 id="sheet-title">' + (edit ? 'الأرصدة الافتتاحية' : 'أهلاً في ميزان') + '</h2>' +
-      '<div class="sheet-sub">' + (edit
-        ? 'عدّل رصيد أي حساب. الأرقام دي مش دخل، هي نقطة البداية بس، وأي تعديل بيعيد حساب الأرصدة.'
-        : 'دخّل أرصدتك الحقيقية دلوقتي. الأرقام دي مش دخل، هي نقطة البداية بس.') + '</div>' +
-      s.accounts.filter(function (a) { return ['cash', 'bank', 'wallet', 'savings'].indexOf(a.type) !== -1; }).map(function (a) {
-        return F.field(a.name + ' (' + C.accType(a.type) + ')', 'ob-' + a.id, F.amountInput('ob-' + a.id, a.opening ? C.plain(a.opening) : ''));
-      }).join('') +
-      '<div class="sheet-actions"><button class="btn" data-action="' + (edit ? 'close-sheet' : 'skip-onboarding') + '">' + (edit ? 'إلغاء' : 'ابدأ فاضي') + '</button>' +
-      '<button class="btn btn-primary" data-action="save-onboarding">' + (edit ? 'حفظ' : 'حفظ وابدأ') + '</button></div>');
+    const d = setupDraft();
+    if (step === 0) {
+      return '<div class="sheet-sub">دخّل أرصدتك الحقيقية دلوقتي. الأرقام دي مش دخل، هي نقطة البداية بس. سيبها فاضية لو مش عايز.</div>' +
+        s.accounts.filter(function (a) { return ['cash', 'bank', 'wallet', 'savings'].indexOf(a.type) !== -1; }).map(function (a) {
+          return F.field(a.name + ' (' + C.accType(a.type) + ')', 'ob-' + a.id,
+            F.amountInput('ob-' + a.id, d.openings[a.id] !== undefined ? d.openings[a.id] : (a.opening ? C.plain(a.opening) : '')));
+        }).join('');
+    }
+    if (step === 1) {
+      const plan = (s.settings.plan || {});
+      const inc = d.income !== '' ? d.income : (plan.income ? C.plain(plan.income) : '');
+      const fx = d.fixed !== '' ? d.fixed : (plan.fixed ? C.plain(plan.fixed) : '');
+      return '<div class="sheet-sub">الأرقام دي بتتسجل كخطة الشهر، مش كحركات — مش هتتحسب دخل أو مصروف لحد ما تسجلها بنفسك.</div>' +
+        F.field('دخلك الشهري المتوقع (ج.م)', 'su-income', F.amountInput('su-income', inc)) +
+        F.field('مصاريفك الثابتة في الشهر (إيجار، فواتير، أقساط)', 'su-fixed', F.amountInput('su-fixed', fx)) +
+        '<div class="note" style="margin-top:8px">لو دخلك مش ثابت سيبها فاضية، أو اكتب المتوسط.</div>';
+    }
+    const inc2 = d.income !== '' ? d.income : ((s.settings.plan || {}).income ? C.plain(s.settings.plan.income) : '');
+    const fx2 = d.fixed !== '' ? d.fixed : ((s.settings.plan || {}).fixed ? C.plain(s.settings.plan.fixed) : '');
+    let suggested = '';
+    try {
+      if (inc2 && fx2) {
+        const v = E.toMinor(inc2) - E.toMinor(fx2);
+        if (v > 0) suggested = C.plain(v);
+      }
+    } catch (e) { suggested = ''; }
+    const existingBudget = E.getBudget(s, C.month);
+    const budgetVal = d.budget !== '' ? d.budget : (existingBudget && existingBudget.total ? C.plain(existingBudget.total) : suggested);
+    return '<div class="sheet-sub">آخر خطوة: تحدد ميزانية الشهر وهدف ادخار وصندوق طوارئ. كله تقدر تعدله بعدين من الإعدادات.</div>' +
+      F.field('ميزانية الشهر (ج.م)', 'su-budget', F.amountInput('su-budget', budgetVal),
+        suggested ? 'المقترح: دخلك ناقص الثابت = ' + C.fmt(E.toMinor(suggested)) : '') +
+      '<div class="row-2">' +
+      F.field('هدف ادخار — الاسم', 'su-goal-name', F.input('su-goal-name', 'value="' + C.esc(d.goalName || '') + '" placeholder="مثال: لابتوب"')) +
+      F.field('مبلغ الهدف (ج.م)', 'su-goal-target', F.amountInput('su-goal-target', d.goalTarget)) +
+      '</div>' +
+      F.field('شهور صندوق الطوارئ', 'su-emergency', '<input class="input num" id="su-emergency" type="number" min="1" max="24" value="' +
+        C.esc(d.emergency !== '' ? d.emergency : String(s.settings.emergencyMonths || 3)) + '">',
+        'كام شهر مصاريف تحب تكون متغطي لو الدخل وقف');
+  }
+
+  function paintSetup() {
+    const step = C._setupStep || 0;
+    const edit = C._setupMode === 'edit';
+    const total = SETUP_STEPS.length;
+    const dots = SETUP_STEPS.map(function (t, i) {
+      return '<i style="flex:1;height:4px;border-radius:99px;background:' + (i <= step ? 'var(--accent)' : 'var(--elev)') + '"></i>';
+    }).join('');
+    const isLast = step === total - 1;
+    C.openSheet('<div style="display:flex;gap:6px;margin-bottom:14px">' + dots + '</div>' +
+      '<h2 id="sheet-title">' + (step === 0 && !edit ? 'أهلاً في ميزان' : SETUP_STEPS[step]) + '</h2>' +
+      '<div class="card-sub" style="margin-bottom:12px">خطوة ' + (step + 1) + ' من ' + total + '</div>' +
+      stepHtml(step) +
+      '<div class="sheet-actions">' +
+      (step > 0
+        ? '<button class="btn" data-action="setup-back">رجوع</button>'
+        : '<button class="btn" data-action="' + (edit ? 'close-sheet' : 'skip-onboarding') + '">' + (edit ? 'إلغاء' : 'ابدأ فاضي') + '</button>') +
+      (isLast
+        ? '<button class="btn btn-primary" data-action="save-onboarding">' + (edit ? 'حفظ' : 'حفظ وابدأ') + '</button>'
+        : '<button class="btn btn-primary" data-action="setup-next">التالي</button>') +
+      '</div>' +
+      (isLast ? '' : '<button class="btn btn-sm btn-block" style="margin-top:8px;background:transparent;color:var(--muted)" data-action="skip-onboarding">تخطّي الباقي وابدأ</button>'));
+  }
+
+  window.MZ.forms.onboarding = function (mode) {
+    C._setupMode = mode === 'edit' ? 'edit' : 'intro';
+    C._introOpen = C._setupMode === 'intro';
+    C._setupStep = 0;
+    C._setup = {};
+    paintSetup();
   };
 
-  A['save-onboarding'] = function () {
+  A['setup-next'] = function () {
+    readStep(C._setupStep || 0);
+    C._setupStep = Math.min(SETUP_STEPS.length - 1, (C._setupStep || 0) + 1);
+    paintSetup();
+  };
+
+  A['setup-back'] = function () {
+    readStep(C._setupStep || 0);
+    C._setupStep = Math.max(0, (C._setupStep || 0) - 1);
+    paintSetup();
+  };
+
+  function applySetup(d) {
     let st = E.clone(C.state);
-    try {
-      st.accounts.forEach(function (a) {
-        const inp = document.getElementById('ob-' + a.id);
-        if (inp && inp.value.trim()) {
-          const v = E.toMinor(inp.value);
-          const idx = st.accounts.findIndex(function (x) { return x.id === a.id; });
-          st.accounts[idx] = Object.assign({}, st.accounts[idx], { opening: v });
-        }
-      });
-    } catch (e) { C.toast('في مبلغ غير صالح', 'bad'); return; }
+    // 1) الأرصدة الافتتاحية
+    st.accounts.forEach(function (a) {
+      const raw = d.openings[a.id];
+      if (raw !== undefined && String(raw).trim() !== '') {
+        const v = E.toMinor(raw);
+        const idx = st.accounts.findIndex(function (x) { return x.id === a.id; });
+        st.accounts[idx] = Object.assign({}, st.accounts[idx], { opening: v });
+      }
+    });
+    // 2) الخطة (أرقام متسجلة كخطة، مش حركات)
+    const plan = { updatedAt: E.nowISO() };
+    if (d.income && String(d.income).trim()) plan.income = E.toMinor(d.income);
+    if (d.fixed && String(d.fixed).trim()) plan.fixed = E.toMinor(d.fixed);
+    if (plan.income || plan.fixed) st.settings.plan = Object.assign({}, st.settings.plan || {}, plan);
+    // 3) الميزانية
+    if (d.budget && String(d.budget).trim()) {
+      const total = E.toMinor(d.budget);
+      if (total > 0) {
+        const prev = E.getBudget(st, C.month);
+        st = E.setBudget(st, C.month, { total: total, categories: (prev && prev.categories) || {} }).state;
+      }
+    }
+    // 4) هدف الادخار
+    if (d.goalTarget && String(d.goalTarget).trim()) {
+      const target = E.toMinor(d.goalTarget);
+      const gname = (d.goalName || 'هدف ادخار').slice(0, 60);
+      const exists = (st.goals || []).some(function (g) { return g.name === gname && !g.archived; });
+      if (target > 0 && !exists) st = E.addGoal(st, { name: gname, target: target }).state;
+    }
+    // 5) صندوق الطوارئ
+    if (d.emergency && String(d.emergency).trim()) {
+      const em = Number(d.emergency);
+      if (em >= 1 && em <= 24) st.settings.emergencyMonths = Math.round(em);
+    }
     st.settings.onboarded = true;
+    return st;
+  }
+
+  A['save-onboarding'] = function () {
+    const d = readStep(C._setupStep || 0);
+    let st;
+    try { st = applySetup(d); }
+    catch (e) { C.toast('في رقم غير صالح — راجعه', 'bad'); return; }
     C.markIntro();
     C._introOpen = false;
+    C._setupStep = 0;
     C.closeSheet();
     C.commit(st, 'جاهز. سجّل أول حركة من +');
   };
 
   A['skip-onboarding'] = function () {
-    const st = E.clone(C.state);
-    st.settings.onboarded = true;
+    let st;
+    try { st = applySetup(readStep(C._setupStep || 0)); }
+    catch (e) { st = E.clone(C.state); st.settings.onboarded = true; }
     C.markIntro();
     C._introOpen = false;
+    C._setupStep = 0;
     C.closeSheet();
     C.commit(st);
   };

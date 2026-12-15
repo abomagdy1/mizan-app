@@ -80,6 +80,24 @@
 
       let html = C.monthBar();
 
+      // تنبيه هادي للنسخة الاحتياطية: بس لو فيه بيانات فعلية ومفيش نسخة حديثة
+      const backupDays = (function () {
+        if (!s.settings.lastBackupAt) return null;
+        const t = new Date(s.settings.lastBackupAt).getTime();
+        if (isNaN(t)) return null;
+        return Math.floor((Date.now() - t) / 86400000);
+      })();
+      const hasData = all.length > 0 || (s.debts || []).length > 0 || (s.goals || []).length > 0;
+      if (hasData && (backupDays === null || backupDays >= 7)) {
+        html += '<div class="card" style="border-color:rgba(245,158,11,.35)">' +
+          '<div class="card-head"><div class="card-title">' + ICON.shield + ' نسخة احتياطية</div></div>' +
+          '<div class="card-sub">' + (backupDays === null
+            ? 'بياناتك على الجهاز ده بس. لو المتصفح اتمسح أو التليفون اتغير، مفيش طريقة ترجعها من غير نسخة مشفّرة.'
+            : 'آخر نسخة احتياطية من ' + backupDays + ' يوم. خد نسخة جديدة عشان تضمن بياناتك.') + '</div>' +
+          '<div style="margin-top:12px"><button class="btn btn-sm btn-primary btn-block" data-action="go" data-route="backup">' +
+          ICON.download + ' اعمل نسخة مشفّرة الآن</button></div></div>';
+      }
+
       if (!all.length) {
         html += '<div class="card hero"><div class="label">ابدأ من هنا</div>' +
           '<div class="big" style="font-size:24px">سجّل أرصدتك الحالية</div>' +

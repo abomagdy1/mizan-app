@@ -10,8 +10,21 @@
     html: function () {
       const s = C.state;
       const info = (window.MZ.store && window.MZ.store.info) ? window.MZ.store.info() : { backend: C.backend, lastWriteAt: null, mirrored: false };
+      const plan = s.settings.plan || {};
+      const planBits = [];
+      if (plan.income) planBits.push('دخل ' + C.fmt(plan.income));
+      if (plan.fixed) planBits.push('ثابت ' + C.fmt(plan.fixed));
+      const planLine = planBits.length ? planBits.join(' · ') : 'أرصدتك ودخلك وميزانيتك وأهدافك';
       const th = (s.settings.thresholds || [70, 85, 100]);
-      return '<div class="card"><div class="card-title" style="margin-bottom:12px">المظهر</div>' +
+      const bk = s.settings.lastBackupAt;
+      const bkDays = bk ? Math.floor((Date.now() - new Date(bk).getTime()) / 86400000) : null;
+      return '<div class="card"' + (bkDays === null || bkDays >= 7 ? ' style="border-color:rgba(245,158,11,.35)"' : '') + '>' +
+        '<div class="card-head"><div class="card-title">' + ICON.shield + ' النسخة الاحتياطية</div></div>' +
+        '<div class="card-sub">' + (bkDays === null ? 'لسه مفيش نسخة. البيانات كلها على الجهاز ده بس.'
+          : bkDays === 0 ? 'آخر نسخة النهارده — تمام.' : 'آخر نسخة من ' + bkDays + ' يوم.') + '</div>' +
+        '<div class="row-2" style="margin-top:12px"><button class="btn btn-primary" data-action="go" data-route="backup">اعمل نسخة</button>' +
+        '<button class="btn" data-action="go" data-route="backup">استرجاع</button></div></div>' +
+        '<div class="card"><div class="card-title" style="margin-bottom:12px">المظهر</div>' +
         '<div class="seg"><button data-action="set-theme" data-id="dark" aria-pressed="' + (s.settings.theme !== 'light') + '">داكن</button>' +
         '<button data-action="set-theme" data-id="light" aria-pressed="' + (s.settings.theme === 'light') + '">فاتح</button></div></div>' +
 
@@ -34,12 +47,12 @@
           : '<button class="btn btn-sm btn-primary btn-block" data-action="pin-set">تفعيل قفل PIN</button>') + '</div>' +
 
         '<div class="card"><div class="card-title" style="margin-bottom:6px">البيانات</div>' +
-        '<div class="list-item"><div class="li-icon">' + ICON.wallet + '</div><div class="li-body"><div class="li-title">الأرصدة الافتتاحية</div>' +
-        '<div class="li-sub">أرصدة حساباتك في البداية — مش دخل</div></div><button class="btn btn-sm" data-action="onboarding-edit">تعديل</button></div>' +
+        '<div class="list-item"><div class="li-icon">' + ICON.target + '</div><div class="li-body"><div class="li-title">إعداد الخطة المالية</div>' +
+        '<div class="li-sub">' + planLine + '</div></div><button class="btn btn-sm" data-action="onboarding-edit">تعديل</button></div>' +
         '<div class="list-item"><div class="li-icon">' + ICON.lock + '</div><div class="li-body"><div class="li-title">النسخ الاحتياطي</div>' +
         '<div class="li-sub">نسخة مشفّرة واسترجاع</div></div><button class="btn btn-sm" data-action="go" data-route="backup">فتح</button></div>' +
         '<div class="list-item"><div class="li-icon">' + ICON.trash + '</div><div class="li-body"><div class="li-title">مسح كل البيانات</div>' +
-        '<div class="li-sub">لا يمكن الرجوع بعد التأكيد</div></div><button class="btn btn-sm btn-danger" data-action="wipe">مسح</button></div>' +
+        '<div class="li-sub">امسح كل حاجة وابدأ من جديد — لا يمكن الرجوع</div></div><button class="btn btn-sm btn-danger" data-action="wipe">مسح</button></div>' +
         '</div>' +
 
         '<div class="card"><div class="card-title" style="margin-bottom:8px">المساعد الخارجي</div>' +

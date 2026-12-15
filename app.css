@@ -195,7 +195,7 @@ a { color: var(--accent); text-decoration: none; }
 .li-amount { font-size: 14px; font-weight: 700; white-space: nowrap; }
 .li-amount.pos { color: var(--pos); }
 .li-amount.neg { color: var(--neg); }
-.li-act { color: var(--muted); padding: 6px; border-radius: 8px; }
+.li-act { color: var(--muted); padding: 6px; border-radius: 8px; min-width: 40px; min-height: 40px; display: grid; place-items: center; }
 .li-act:active { background: var(--elev); }
 
 .day-head {
