@@ -51,6 +51,18 @@
     assistantLog: [],
     backend: 'memory',
     locked: false,
+    _introOpen: false,
+    INTRO_KEY: 'mizan.intro.v1',
+    seenIntro: function () { try { return localStorage.getItem('mizan.intro.v1') === '1'; } catch (e) { return false; } },
+    markIntro: function () { try { localStorage.setItem('mizan.intro.v1', '1'); } catch (e) {} },
+    clearIntro: function () { try { localStorage.removeItem('mizan.intro.v1'); } catch (e) {} },
+    dismissIntro: function () {
+      core._introOpen = false;
+      core.markIntro();
+      const st = E.clone(core.state);
+      st.settings.onboarded = true;
+      core.commit(st);
+    },
 
     esc: function (s) {
       return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -216,7 +228,10 @@
     }
   });
 
-  document.getElementById('backdrop').addEventListener('click', core.closeSheet);
+  document.getElementById('backdrop').addEventListener('click', function () {
+    if (core._introOpen) { core.dismissIntro(); }
+    core.closeSheet();
+  });
 
   window.addEventListener('hashchange', function () {
     const r = (location.hash || '').replace('#/', '');
@@ -243,7 +258,10 @@
       window.MZ.forms.showLock();
     }
     core.render();
-    if (!st.settings.onboarded) window.MZ.forms.onboarding();
+    if (!st.settings.onboarded && !core.seenIntro()) window.MZ.forms.onboarding();
+    if (res.recovered) {
+      core.toast('رجّعت بياناتك المحفوظة (' + (st.transactions || []).length + ' حركة)');
+    }
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       navigator.serviceWorker.register('sw.js').catch(function () {});
     }

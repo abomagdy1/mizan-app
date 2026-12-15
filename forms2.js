@@ -329,6 +329,7 @@
 
   A['confirm-wipe'] = async function () {
     await S.clearAll();
+    C.clearIntro();
     C.closeSheet();
     C.state = E.emptyState();
     C.month = E.monthKey(E.todayISO());
@@ -377,15 +378,19 @@
   };
 
   /* ---------------- الشاشة الأولى ---------------- */
-  window.MZ.forms.onboarding = function () {
+  window.MZ.forms.onboarding = function (mode) {
     const s = C.state;
-    C.openSheet('<h2 id="sheet-title">أهلاً في ميزان</h2>' +
-      '<div class="sheet-sub">دخّل أرصدتك الحقيقية دلوقتي. الأرقام دي مش دخل، هي نقطة البداية بس.</div>' +
+    const edit = mode === 'edit';
+    C._introOpen = !edit;
+    C.openSheet('<h2 id="sheet-title">' + (edit ? 'الأرصدة الافتتاحية' : 'أهلاً في ميزان') + '</h2>' +
+      '<div class="sheet-sub">' + (edit
+        ? 'عدّل رصيد أي حساب. الأرقام دي مش دخل، هي نقطة البداية بس، وأي تعديل بيعيد حساب الأرصدة.'
+        : 'دخّل أرصدتك الحقيقية دلوقتي. الأرقام دي مش دخل، هي نقطة البداية بس.') + '</div>' +
       s.accounts.filter(function (a) { return ['cash', 'bank', 'wallet', 'savings'].indexOf(a.type) !== -1; }).map(function (a) {
         return F.field(a.name + ' (' + C.accType(a.type) + ')', 'ob-' + a.id, F.amountInput('ob-' + a.id, a.opening ? C.plain(a.opening) : ''));
       }).join('') +
-      '<div class="sheet-actions"><button class="btn" data-action="skip-onboarding">ابدأ فاضي</button>' +
-      '<button class="btn btn-primary" data-action="save-onboarding">حفظ وابدأ</button></div>');
+      '<div class="sheet-actions"><button class="btn" data-action="' + (edit ? 'close-sheet' : 'skip-onboarding') + '">' + (edit ? 'إلغاء' : 'ابدأ فاضي') + '</button>' +
+      '<button class="btn btn-primary" data-action="save-onboarding">' + (edit ? 'حفظ' : 'حفظ وابدأ') + '</button></div>');
   };
 
   A['save-onboarding'] = function () {
@@ -401,6 +406,8 @@
       });
     } catch (e) { C.toast('في مبلغ غير صالح', 'bad'); return; }
     st.settings.onboarded = true;
+    C.markIntro();
+    C._introOpen = false;
     C.closeSheet();
     C.commit(st, 'جاهز. سجّل أول حركة من +');
   };
@@ -408,11 +415,14 @@
   A['skip-onboarding'] = function () {
     const st = E.clone(C.state);
     st.settings.onboarded = true;
+    C.markIntro();
+    C._introOpen = false;
     C.closeSheet();
     C.commit(st);
   };
 
   A['onboarding'] = function () { window.MZ.forms.onboarding(); };
+  A['onboarding-edit'] = function () { window.MZ.forms.onboarding('edit'); };
 
   /* ---------------- القفل ---------------- */
   window.MZ.forms.showLock = function () {

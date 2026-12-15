@@ -29,10 +29,12 @@
         const db = req.result;
         if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
       };
-      req.onsuccess = function () { resolve(req.result); };
-      req.onerror = function () { reject(req.error || new Error('idb-error')); };
-      req.onblocked = function () { reject(new Error('idb-blocked')); };
-      setTimeout(function () { reject(new Error('idb-timeout')); }, 4000);
+      let done = false;
+      const fail = function (err) { if (done) return; done = true; dbp = null; reject(err); };
+      req.onsuccess = function () { if (done) return; done = true; clearTimeout(t); resolve(req.result); };
+      req.onerror = function () { fail(req.error || new Error('idb-error')); };
+      req.onblocked = function () { fail(new Error('idb-blocked')); };
+      const t = setTimeout(function () { fail(new Error('idb-timeout')); }, 4000);
     });
     return dbp;
   }
@@ -81,35 +83,65 @@
     try { localStorage.removeItem(LS_KEY); return true; } catch (e) { return false; }
   }
 
+  let lastWriteAt = null;
+
   async function init() {
+    let idbState = null;
+    let idbOk = false;
     try {
-      const v = await idbGet();
+      idbState = await idbGet();
+      idbOk = true;
       backend = 'idb';
-      return { state: v, backend: backend };
     } catch (e) {
+      idbOk = false;
       backend = 'none-idb';
     }
+    if (idbState) return { state: idbState, backend: backend, recovered: false };
+
+    // IDB فاضي أو مش متاح: نشوف النسخة المرآة في localStorage قبل أي حكم بإن مفيش بيانات
     const lv = lsGet();
-    if (lv) { backend = 'localStorage'; return { state: lv, backend: backend }; }
-    // اختبار كتابة فعلية
+    if (lv && lv.settings) {
+      if (idbOk) {
+        // نصلّح: نرجّع البيانات لـIDB تاني
+        try { await idbSet(lv); } catch (e) {}
+        backend = 'idb';
+      } else {
+        backend = 'localStorage';
+      }
+      return { state: lv, backend: backend, recovered: true };
+    }
+    if (idbOk) return { state: null, backend: backend, recovered: false };
+    // اختبار كتابة فعلي
     const probe = { probe: Date.now() };
     if (lsSet(probe) && lsGet() && lsGet().probe) {
       lsClear();
       backend = 'localStorage';
-      return { state: null, backend: backend };
+      return { state: null, backend: backend, recovered: false };
     }
     backend = 'memory';
-    return { state: null, backend: backend };
+    return { state: null, backend: backend, recovered: false };
   }
 
   let pending = null;
   let timer = null;
 
   async function write(value) {
-    if (backend === 'idb') {
-      try { await idbSet(value); return true; } catch (e) { /* ينزل للمسار الأقل */ }
+    if (backend === 'idb' || backend === 'none-idb') {
+      try {
+        await idbSet(value);
+        backend = 'idb';
+        lsSet(value); // مرآة: لو IDB اتمسح أو اتقفل، البيانات لسه موجودة
+        lastWriteAt = Date.now();
+        return true;
+      } catch (e) {
+        if (backend === 'idb') backend = 'localStorage';
+      }
     }
-    if (lsSet(value)) { if (backend === 'memory') backend = 'localStorage'; return true; }
+    if (lsSet(value)) {
+      if (backend === 'memory') backend = 'localStorage';
+      lastWriteAt = Date.now();
+      return true;
+    }
     memory = value;
     return false;
   }
@@ -138,6 +170,10 @@
   }
 
   function currentBackend() { return backend; }
+
+  function info() {
+    return { backend: backend, lastWriteAt: lastWriteAt, mirrored: !!lsGet() };
+  }
 
   /* ---------------- تشفير النسخة الاحتياطية ---------------- */
 
@@ -219,6 +255,7 @@
     saveNow: saveNow,
     clearAll: clearAll,
     backend: currentBackend,
+    info: info,
     encryptBackup: encryptBackup,
     decryptBackup: decryptBackup,
     hashPin: hashPin

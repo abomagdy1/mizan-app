@@ -9,6 +9,7 @@
   window.MZ.views.settings = {
     html: function () {
       const s = C.state;
+      const info = (window.MZ.store && window.MZ.store.info) ? window.MZ.store.info() : { backend: C.backend, lastWriteAt: null, mirrored: false };
       const th = (s.settings.thresholds || [70, 85, 100]);
       return '<div class="card"><div class="card-title" style="margin-bottom:12px">المظهر</div>' +
         '<div class="seg"><button data-action="set-theme" data-id="dark" aria-pressed="' + (s.settings.theme !== 'light') + '">داكن</button>' +
@@ -33,6 +34,8 @@
           : '<button class="btn btn-sm btn-primary btn-block" data-action="pin-set">تفعيل قفل PIN</button>') + '</div>' +
 
         '<div class="card"><div class="card-title" style="margin-bottom:6px">البيانات</div>' +
+        '<div class="list-item"><div class="li-icon">' + ICON.wallet + '</div><div class="li-body"><div class="li-title">الأرصدة الافتتاحية</div>' +
+        '<div class="li-sub">أرصدة حساباتك في البداية — مش دخل</div></div><button class="btn btn-sm" data-action="onboarding-edit">تعديل</button></div>' +
         '<div class="list-item"><div class="li-icon">' + ICON.lock + '</div><div class="li-body"><div class="li-title">النسخ الاحتياطي</div>' +
         '<div class="li-sub">نسخة مشفّرة واسترجاع</div></div><button class="btn btn-sm" data-action="go" data-route="backup">فتح</button></div>' +
         '<div class="list-item"><div class="li-icon">' + ICON.trash + '</div><div class="li-body"><div class="li-title">مسح كل البيانات</div>' +
@@ -42,8 +45,14 @@
         '<div class="card"><div class="card-title" style="margin-bottom:8px">المساعد الخارجي</div>' +
         '<div class="note">مطفي ومقفول. مفيش مزود AI متصل بذاكرة التطبيق، ومفيش أي بيانات بتطلع من جهازك. المساعد الداخلي شغال محلي بالكامل.</div></div>' +
 
-        '<div class="card-sub" style="text-align:center">التخزين: ' +
-        (C.backend === 'idb' ? 'IndexedDB على الجهاز' : C.backend === 'localStorage' ? 'localStorage على الجهاز' : 'الذاكرة (مؤقت)') + '</div>';
+        '<div class="card"><div class="card-title" style="margin-bottom:8px">حالة التخزين</div>' +
+        '<div class="card-sub">' +
+        (C.backend === 'idb' ? 'التخزين الأساسي: IndexedDB على الجهاز' : C.backend === 'localStorage' ? 'التخزين الأساسي: localStorage على الجهاز (الوضع الاحتياطي)' : 'تحذير: التخزين مؤقت في الذاكرة — البيانات مش هتتحفظ') +
+        ' · نسخة مرآة: ' + (info.mirrored ? 'موجودة' : 'مش موجودة') +
+        ' · آخر حفظ: ' + (info.lastWriteAt ? C.dayLabel(new Date(info.lastWriteAt).toISOString().slice(0, 10)) + ' ' + new Date(info.lastWriteAt).toTimeString().slice(0, 5) : '—') +
+        '<br>المحفوظ دلوقتي: ' + (s.transactions || []).length + ' حركة · ' + (s.accounts || []).length + ' حساب · ' + (s.debts || []).length + ' دين · ' + (s.goals || []).length + ' هدف' +
+        '<br>آخر تعديل على البيانات: ' + (s.updatedAt ? s.updatedAt.slice(0, 16).replace('T', ' ') : '—') +
+        '</div></div>';
     },
     mount: function () {}
   };
