@@ -1,0 +1,452 @@
+/* MIZAN — النماذج: ديون، أهداف، حسابات، إعدادات، قفل، نسخ احتياطي */
+(function () {
+  'use strict';
+  const E = window.MZ.engine;
+  const C = window.MZ.core;
+  const S = window.MZ.store;
+  const ICON = C.ICON;
+  const A = window.MZ.forms.actions;
+  const F = window.MZ.forms.F;
+
+  /* ---------------- الديون ---------------- */
+  A['add-debt'] = function () {
+    C.openSheet('<h2 id="sheet-title">دين جديد</h2>' +
+      '<div class="sheet-sub">استلام الدين بيزوّد فلوسك والتزامك، ومش بيتحسب دخل.</div>' +
+      F.field('اسم الدين', 'd-name', F.input('d-name', 'type="text" maxlength="60" placeholder="قرض بنكي، تقسيط موبايل…"')) +
+      F.field('النوع', 'd-type', '<select class="input" id="d-type">' +
+        ['personal', 'bank', 'card', 'installment', 'other'].map(function (t) {
+          return '<option value="' + t + '">' + C.debtType(t) + '</option>';
+        }).join('') + '</select>') +
+      F.field('المبلغ الأصلي (ج.م)', 'd-amount', F.amountInput('d-amount')) +
+      F.field('نسبة الفايدة السنوية %', 'd-rate', '<input class="input num" id="d-rate" type="text" inputmode="decimal" placeholder="0" value="0">') +
+      F.field('القسط الشهري (ج.م)', 'd-inst', F.amountInput('d-inst'), 'اختياري — بيدخل في حساب خطة السداد') +
+      F.field('عدد الأقساط', 'd-count', '<input class="input num" id="d-count" type="number" min="0" value="0">') +
+      F.field('الحساب اللي استلمت فيه', 'd-acc', '<select class="input" id="d-acc">' + F.accountOptions('acc-cash') + '</select>') +
+      F.field('تاريخ البداية', 'd-start', F.dateInput('d-start')) +
+      F.field('تاريخ الاستحقاق القادم (اختياري)', 'd-due', '<input class="input" id="d-due" type="date">') +
+      '<div class="sheet-actions"><button class="btn" data-action="close-sheet">إلغاء</button>' +
+      '<button class="btn btn-primary" data-action="save-debt">حفظ</button></div>');
+  };
+
+  A['save-debt'] = function () {
+    const amount = F.parseAmt('d-amount');
+    if (amount === null) return;
+    try {
+      const res = E.addDebt(C.state, {
+        name: F.val('d-name') || 'دين',
+        type: F.val('d-type'),
+        originalAmount: amount,
+        annualRate: Number(F.val('d-rate') || 0),
+        installment: (function () { try { return E.toMinor(F.val('d-inst') || '0'); } catch (e) { return 0; } })(),
+        installments: Number(F.val('d-count') || 0),
+        accountId: F.val('d-acc'),
+        startDate: F.val('d-start') || E.todayISO(),
+        dueDate: F.val('d-due') || null
+      });
+      C.closeSheet();
+      C.commit(res.state, 'تم تسجيل الدين ' + C.fmt(amount));
+    } catch (e) { C.toast(e.message, 'bad'); }
+  };
+
+  A['pay-debt'] = function (el, id) {
+    const debts = C.state.debts.filter(function (d) { return !d.archived && E.debtRemainingPrincipal(C.state, d.id) > 0; });
+    if (!debts.length) {
+      C.toast('مفيش ديون مفتوحة تسددها. سجّل دين الأول.', 'bad');
+      return;
+    }
+    const selected = id || debts[0].id;
+    const debt = debts.filter(function (d) { return d.id === selected; })[0] || debts[0];
+    const remaining = E.debtRemainingPrincipal(C.state, debt.id);
+    C.openSheet('<h2 id="sheet-title">سداد دين</h2>' +
+      '<div class="sheet-sub">المتبقي من الأصل: ' + C.fmt(remaining) + '</div>' +
+      F.field('الدين', 'p-debt', '<select class="input" id="p-debt">' + debts.map(function (d) {
+        return '<option value="' + d.id + '"' + (d.id === debt.id ? ' selected' : '') + '>' + C.esc(d.name) + ' · متبقي ' + C.bare(E.debtRemainingPrincipal(C.state, d.id)) + '</option>';
+      }).join('') + '</select>') +
+      F.field('من أصل الدين (ج.م)', 'p-principal', F.amountInput('p-principal', debt.installment ? C.plain(Math.min(debt.installment, remaining)) : C.plain(remaining)), 'بيقلل المتبقي من الدين') +
+      F.field('فايدة (ج.م)', 'p-interest', F.amountInput('p-interest', ''), 'الفايدة بتتحسب مصروف') +
+      F.field('رسوم (ج.م)', 'p-fees', F.amountInput('p-fees', '')) +
+      F.field('من حساب', 'p-acc', '<select class="input" id="p-acc">' + F.accountOptions('acc-cash') + '</select>') +
+      F.field('التاريخ', 'p-date', F.dateInput('p-date')) +
+      '<div class="sheet-actions"><button class="btn" data-action="close-sheet">إلغاء</button>' +
+      '<button class="btn btn-primary" data-action="save-payment">تسجيل السداد</button></div>');
+  };
+
+  A['save-payment'] = function () {
+    const p = F.parseAmt('p-principal', true);
+    const i = F.parseAmt('p-interest', true);
+    const f = F.parseAmt('p-fees', true);
+    if (p === null || i === null || f === null) return;
+    try {
+      const res = E.payDebt(C.state, {
+        debtId: F.val('p-debt'), accountId: F.val('p-acc'), date: F.val('p-date') || E.todayISO(),
+        principal: p, interest: i, fees: f
+      });
+      C.closeSheet();
+      C.commit(res.state, 'تم تسجيل سداد ' + C.fmt(p + i + f));
+    } catch (e) { C.toast(e.message, 'bad'); }
+  };
+
+  A['debt-menu'] = function (el, id) {
+    const s = C.state;
+    const debt = s.debts.filter(function (d) { return d.id === id; })[0];
+    if (!debt) return;
+    const pays = E.debtPayments(s, id).sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    const remaining = E.debtRemainingPrincipal(s, id);
+    C.openSheet('<h2 id="sheet-title">' + C.esc(debt.name) + '</h2>' +
+      '<div class="sheet-sub">' + C.debtType(debt.type) + ' · متبقي ' + C.fmt(remaining) + ' من ' + C.fmt(debt.originalAmount) + '</div>' +
+      '<div class="grid-2" style="margin-bottom:14px">' +
+      '<div class="tile"><div class="k">القسط</div><div class="v num">' + C.bare(debt.installment) + '</div></div>' +
+      '<div class="tile"><div class="k">فايدة سنوية</div><div class="v num">' + (debt.annualRate || 0) + '%</div></div>' +
+      '<div class="tile"><div class="k">القسط الجاي</div><div class="v num" style="font-size:13px">' + (E.nextInstallmentDate(s, id) ? C.dayLabel(E.nextInstallmentDate(s, id)) : '—') + '</div></div>' +
+      '<div class="tile"><div class="k">فوائد مدفوعة</div><div class="v num">' + C.bare(pays.reduce(function (x, t) { return x + t.interest + t.fees; }, 0)) + '</div></div>' +
+      '</div>' +
+      '<div class="card-sub" style="margin-bottom:6px">سجل السداد (' + pays.length + ')</div>' +
+      (pays.length ? '<div class="list" style="margin-bottom:14px">' + pays.map(function (t) {
+        return '<div class="list-item"><div class="li-body"><div class="li-title">' + C.dayLabel(t.date) + '</div>' +
+          '<div class="li-sub">أصل ' + C.bare(t.principal) + ' · فايدة ' + C.bare(t.interest) + ' · رسوم ' + C.bare(t.fees) + '</div></div>' +
+          '<div class="li-amount num">' + C.bare(t.principal + t.interest + t.fees) + '</div></div>';
+      }).join('') + '</div>' : '<div class="empty">مفيش سدادات مسجلة.</div>') +
+      '<button class="btn btn-primary btn-block" data-action="pay-debt" data-id="' + id + '">سداد جديد</button>');
+  };
+
+  A['calc-strategy'] = function () {
+    const inp = document.getElementById('extra-input');
+    if (inp) {
+      try { C._extra = E.toMinor(inp.value || '0'); } catch (e) { C._extra = 0; }
+    }
+    C.render();
+    C.toast('تم الحساب على زيادة ' + C.fmt(C._extra || 0) + ' شهريًا');
+  };
+
+  /* ---------------- الأهداف ---------------- */
+  A['add-goal'] = function () {
+    C.openSheet('<h2 id="sheet-title">هدف جديد</h2>' +
+      '<div class="sheet-sub">الادخار للهدف تحويل لحساب المدخرات، مش مصروف.</div>' +
+      F.field('اسم الهدف', 'g-name', F.input('g-name', 'type="text" maxlength="60" placeholder="صندوق طوارئ، موبايل جديد…"')) +
+      F.field('المبلغ المستهدف (ج.م)', 'g-target', F.amountInput('g-target')) +
+      F.field('موعد مستهدف (اختياري)', 'g-deadline', '<input class="input" id="g-deadline" type="date">') +
+      '<div class="sheet-actions"><button class="btn" data-action="close-sheet">إلغاء</button>' +
+      '<button class="btn btn-primary" data-action="save-goal">حفظ</button></div>');
+  };
+
+  A['save-goal'] = function () {
+    const target = F.parseAmt('g-target');
+    if (target === null) return;
+    try {
+      const res = E.addGoal(C.state, { name: F.val('g-name') || 'هدف', target: target, deadline: F.val('g-deadline') || null });
+      C.closeSheet();
+      C.commit(res.state, 'تم إضافة الهدف');
+    } catch (e) { C.toast(e.message, 'bad'); }
+  };
+
+  A['contribute-goal'] = function (el, id) {
+    const goal = C.state.goals.filter(function (g) { return g.id === id; })[0];
+    if (!goal) return;
+    const savings = C.state.accounts.filter(function (a) { return a.type === 'savings'; })[0];
+    C.openSheet('<h2 id="sheet-title">ادخار لـ ' + C.esc(goal.name) + '</h2>' +
+      '<div class="sheet-sub">المبلغ بيتحول من حسابك لحساب المدخرات. مش مصروف، وإجمالي فلوسك ثابت.</div>' +
+      F.field('المبلغ (ج.م)', 'gc-amount', F.amountInput('gc-amount')) +
+      F.field('من حساب', 'gc-from', '<select class="input" id="gc-from">' + F.accountOptions('acc-cash') + '</select>') +
+      F.field('إلى حساب', 'gc-to', '<select class="input" id="gc-to">' + F.accountOptions(savings ? savings.id : 'acc-savings') + '</select>') +
+      F.field('التاريخ', 'gc-date', F.dateInput('gc-date')) +
+      '<div class="sheet-actions"><button class="btn" data-action="close-sheet">إلغاء</button>' +
+      '<button class="btn btn-primary" data-action="save-contribution" data-id="' + id + '">تحويل</button></div>');
+  };
+
+  A['save-contribution'] = function (el, id) {
+    const amount = F.parseAmt('gc-amount');
+    if (amount === null) return;
+    try {
+      const res = E.contributeGoal(C.state, {
+        goalId: id, amount: amount, accountId: F.val('gc-from'), toAccountId: F.val('gc-to'), date: F.val('gc-date')
+      });
+      C.closeSheet();
+      C.commit(res.state, 'تم ادخار ' + C.fmt(amount));
+    } catch (e) { C.toast(e.message, 'bad'); }
+  };
+
+  /* ---------------- المتكررة ---------------- */
+  A['add-recurring'] = function () {
+    C.openSheet('<h2 id="sheet-title">معاملة متكررة</h2>' +
+      '<div class="sheet-sub">بتتسجل بضغطة منك كل شهر، مفيش خصم تلقائي.</div>' +
+      F.field('الاسم', 'r-title', F.input('r-title', 'type="text" maxlength="60" placeholder="إيجار، اشتراك نت…"')) +
+      F.field('النوع', 'r-type', '<select class="input" id="r-type"><option value="expense">مصروف</option><option value="income">دخل</option></select>') +
+      F.field('المبلغ (ج.م)', 'r-amount', F.amountInput('r-amount')) +
+      F.field('الحساب', 'r-acc', '<select class="input" id="r-acc">' + F.accountOptions('acc-cash') + '</select>') +
+      F.field('التصنيف', 'r-cat', '<select class="input" id="r-cat">' + F.categoryOptions('expense') + '</select>') +
+      F.field('يوم الشهر', 'r-day', '<input class="input num" id="r-day" type="number" min="1" max="28" value="1">') +
+      F.field('أول استحقاق', 'r-due', F.dateInput('r-due')) +
+      '<div class="sheet-actions"><button class="btn" data-action="close-sheet">إلغاء</button>' +
+      '<button class="btn btn-primary" data-action="save-recurring">حفظ</button></div>');
+  };
+
+  A['save-recurring'] = function () {
+    const amount = F.parseAmt('r-amount');
+    if (amount === null) return;
+    const s = E.clone(C.state);
+    s.recurring.push({
+      id: E.uid('rec'), title: F.val('r-title') || 'متكررة', type: F.val('r-type') || 'expense',
+      amount: amount, accountId: F.val('r-acc'), categoryId: F.val('r-cat'),
+      day: Number(F.val('r-day') || 1), nextDue: F.val('r-due') || E.todayISO(), active: true
+    });
+    C.closeSheet();
+    C.commit(s, 'تمت إضافة المتكررة');
+  };
+
+  A['log-recurring'] = function (el, id) {
+    const s = C.state;
+    const rec = s.recurring.filter(function (r) { return r.id === id; })[0];
+    if (!rec) return;
+    try {
+      const res = E.addTransaction(s, {
+        type: rec.type, date: rec.nextDue, amount: rec.amount, accountId: rec.accountId,
+        categoryId: rec.categoryId, note: rec.title, opId: E.uid('op')
+      });
+      const st = res.state;
+      const idx = st.recurring.findIndex(function (r) { return r.id === id; });
+      if (idx !== -1) st.recurring[idx] = Object.assign({}, st.recurring[idx], { nextDue: E.addMonthsToDate(rec.nextDue, 1) });
+      C.commit(st, 'تم تسجيل ' + rec.title);
+    } catch (e) { C.toast(e.message, 'bad'); }
+  };
+
+  /* ---------------- الحسابات ---------------- */
+  A['add-account'] = function () {
+    C.openSheet('<h2 id="sheet-title">حساب جديد</h2>' +
+      F.field('اسم الحساب', 'a-name', F.input('a-name', 'type="text" maxlength="40" placeholder="محفظة فودافون، حساب التوفير…"')) +
+      F.field('النوع', 'a-type', '<select class="input" id="a-type">' +
+        ['cash', 'bank', 'wallet', 'savings', 'custom'].map(function (t) {
+          return '<option value="' + t + '">' + C.accType(t) + '</option>';
+        }).join('') + '</select>') +
+      F.field('الرصيد الحالي (ج.م)', 'a-opening', F.amountInput('a-opening'), 'الرصيد الافتتاحي مش دخل') +
+      '<div class="sheet-actions"><button class="btn" data-action="close-sheet">إلغاء</button>' +
+      '<button class="btn btn-primary" data-action="save-account">حفظ</button></div>');
+  };
+
+  A['save-account'] = function () {
+    let opening = 0;
+    try { opening = E.toMinor(F.val('a-opening') || '0'); } catch (e) { C.toast('رصيد غير صالح', 'bad'); return; }
+    try {
+      const res = E.addAccount(C.state, { name: F.val('a-name'), type: F.val('a-type'), opening: opening });
+      C.closeSheet();
+      C.commit(res.state, 'تم إضافة الحساب');
+    } catch (e) { C.toast(e.message, 'bad'); }
+  };
+
+  A['account-menu'] = function (el, id) {
+    const s = C.state;
+    const acc = s.accounts.filter(function (a) { return a.id === id; })[0];
+    if (!acc) return;
+    const bal = E.accountBalance(s, id);
+    C.openSheet('<h2 id="sheet-title">' + C.esc(acc.name) + '</h2>' +
+      '<div class="sheet-sub">' + C.accType(acc.type) + ' · الرصيد الحالي ' + C.fmt(bal) + '</div>' +
+      F.field('الرصيد الافتتاحي (ج.م)', 'o-amount', F.amountInput('o-amount', C.plain(acc.opening)), 'تعديله بيعيد حساب كل الأرصدة') +
+      '<button class="btn btn-sm btn-block" style="margin-bottom:14px" data-action="save-opening" data-id="' + id + '">حفظ الرصيد الافتتاحي</button>' +
+      F.field('تسوية: الرصيد الفعلي دلوقتي (ج.م)', 'rc-actual', F.amountInput('rc-actual'), 'الفرق بيتسجل كحركة تسوية في السجل') +
+      '<button class="btn btn-sm btn-block" data-action="save-reconcile" data-id="' + id + '">تسوية الرصيد</button>' +
+      '<div class="sheet-actions" style="margin-top:12px"><button class="btn" data-action="close-sheet">إغلاق</button></div>');
+  };
+
+  A['save-opening'] = function (el, id) {
+    let v;
+    try { v = E.toMinor(F.val('o-amount') || '0'); } catch (e) { C.toast('مبلغ غير صالح', 'bad'); return; }
+    const res = E.setOpeningBalance(C.state, id, v);
+    C.closeSheet();
+    C.commit(res.state, 'تم تحديث الرصيد الافتتاحي');
+  };
+
+  A['save-reconcile'] = function (el, id) {
+    let actual;
+    try { actual = E.toMinor(F.val('rc-actual')); } catch (e) { C.toast('مبلغ غير صالح', 'bad'); return; }
+    const current = E.accountBalance(C.state, id);
+    const diff = actual - current;
+    if (!diff) { C.toast('الرصيد مطابق، مفيش فرق'); C.closeSheet(); return; }
+    try {
+      const res = E.addTransaction(C.state, {
+        type: 'adjustment', date: E.todayISO(), amount: diff, accountId: id,
+        note: 'تسوية رصيد', opId: E.uid('op')
+      });
+      C.closeSheet();
+      C.commit(res.state, 'تم تسجيل تسوية ' + C.fmt(diff));
+    } catch (e) { C.toast(e.message, 'bad'); }
+  };
+
+  /* ---------------- الإعدادات ---------------- */
+  A['set-theme'] = function (el, theme) {
+    const s = E.clone(C.state);
+    s.settings.theme = theme;
+    document.documentElement.setAttribute('data-theme', theme);
+    C.commit(s, theme === 'light' ? 'المظهر الفاتح' : 'المظهر الداكن');
+  };
+
+  A['save-thresholds'] = function () {
+    const a = Number(F.val('th1')), b = Number(F.val('th2'));
+    if (!(a > 0 && b > a && b <= 100)) { C.toast('الحدود لازم تكون تصاعدية وأقل من 100', 'bad'); return; }
+    const s = E.clone(C.state);
+    s.settings.thresholds = [a, b, 100];
+    C.commit(s, 'تم حفظ حدود التنبيه');
+  };
+
+  A['save-emergency'] = function () {
+    const n = Number(F.val('em'));
+    if (!(n >= 1 && n <= 24)) { C.toast('من 1 لـ 24 شهر', 'bad'); return; }
+    const s = E.clone(C.state);
+    s.settings.emergencyMonths = n;
+    C.commit(s, 'تم الحفظ');
+  };
+
+  A['pin-set'] = function () {
+    C.openSheet('<h2 id="sheet-title">تفعيل قفل PIN</h2>' +
+      '<div class="sheet-sub">4 أرقام. القفل بيمنع فتح التطبيق، مش بيشفّر قاعدة البيانات.</div>' +
+      F.field('PIN', 'pin1', '<input class="input num" id="pin1" type="password" inputmode="numeric" maxlength="4">') +
+      F.field('تأكيد PIN', 'pin2', '<input class="input num" id="pin2" type="password" inputmode="numeric" maxlength="4">') +
+      '<div class="sheet-actions"><button class="btn" data-action="close-sheet">إلغاء</button>' +
+      '<button class="btn btn-primary" data-action="save-pin">تفعيل</button></div>');
+  };
+
+  A['save-pin'] = async function () {
+    const p1 = F.val('pin1'), p2 = F.val('pin2');
+    if (!/^\d{4}$/.test(p1)) { C.toast('PIN لازم 4 أرقام', 'bad'); return; }
+    if (p1 !== p2) { C.toast('الرقمين مش متطابقين', 'bad'); return; }
+    const hash = await S.hashPin(p1);
+    const s = E.clone(C.state);
+    s.settings.pinHash = hash;
+    C.closeSheet();
+    C.commit(s, 'تم تفعيل القفل');
+  };
+
+  A['pin-remove'] = function () {
+    const s = E.clone(C.state);
+    s.settings.pinHash = null;
+    C.commit(s, 'تم إلغاء القفل');
+  };
+
+  A['wipe'] = function () {
+    C.openSheet('<h2 id="sheet-title">مسح كل البيانات</h2>' +
+      '<div class="note bad" style="margin-bottom:14px">هيتم مسح كل المعاملات والحسابات والديون والأهداف نهائيًا من الجهاز. مفيش رجوع إلا من نسخة احتياطية.</div>' +
+      '<div class="sheet-actions"><button class="btn" data-action="close-sheet">إلغاء</button>' +
+      '<button class="btn btn-danger" data-action="confirm-wipe">امسح نهائي</button></div>');
+  };
+
+  A['confirm-wipe'] = async function () {
+    await S.clearAll();
+    C.closeSheet();
+    C.state = E.emptyState();
+    C.month = E.monthKey(E.todayISO());
+    C.assistantLog = [];
+    S.save(C.state);
+    C.render();
+    C.toast('تم مسح كل البيانات');
+  };
+
+  /* ---------------- النسخ الاحتياطي ---------------- */
+  A['backup-create'] = async function () {
+    const p1 = F.val('bk-pass'), p2 = F.val('bk-pass2');
+    if (p1.length < 6) { C.toast('كلمة السر 6 حروف على الأقل', 'bad'); return; }
+    if (p1 !== p2) { C.toast('كلمتين السر مش متطابقين', 'bad'); return; }
+    try {
+      const text = await S.encryptBackup(C.state, p1);
+      C.download('mizan-' + E.todayISO() + '.mizan', text);
+      const s = E.clone(C.state);
+      s.settings.lastBackupAt = E.nowISO();
+      C.state = s;
+      S.save(s);
+      C.render();
+      C.toast('تم تنزيل النسخة المشفّرة');
+    } catch (e) { C.toast(e.message, 'bad'); }
+  };
+
+  A['backup-restore'] = function () {
+    const fileEl = document.getElementById('rs-file');
+    const pass = F.val('rs-pass');
+    if (!fileEl || !fileEl.files || !fileEl.files[0]) { C.toast('اختار ملف النسخة الأول', 'bad'); return; }
+    if (!pass) { C.toast('اكتب كلمة السر', 'bad'); return; }
+    const reader = new FileReader();
+    reader.onload = async function () {
+      try {
+        const restored = await S.decryptBackup(String(reader.result), pass);
+        const st = E.ensureShape(restored);
+        C.state = st;
+        await S.saveNow(st);
+        C.closeSheet();
+        document.documentElement.setAttribute('data-theme', st.settings.theme || 'dark');
+        C.render();
+        C.toast('تم استرجاع النسخة (' + st.transactions.length + ' معاملة)');
+      } catch (e) { C.toast(e.message, 'bad'); }
+    };
+    reader.readAsText(fileEl.files[0]);
+  };
+
+  /* ---------------- الشاشة الأولى ---------------- */
+  window.MZ.forms.onboarding = function () {
+    const s = C.state;
+    C.openSheet('<h2 id="sheet-title">أهلاً في ميزان</h2>' +
+      '<div class="sheet-sub">دخّل أرصدتك الحقيقية دلوقتي. الأرقام دي مش دخل، هي نقطة البداية بس.</div>' +
+      s.accounts.filter(function (a) { return ['cash', 'bank', 'wallet', 'savings'].indexOf(a.type) !== -1; }).map(function (a) {
+        return F.field(a.name + ' (' + C.accType(a.type) + ')', 'ob-' + a.id, F.amountInput('ob-' + a.id, a.opening ? C.plain(a.opening) : ''));
+      }).join('') +
+      '<div class="sheet-actions"><button class="btn" data-action="skip-onboarding">ابدأ فاضي</button>' +
+      '<button class="btn btn-primary" data-action="save-onboarding">حفظ وابدأ</button></div>');
+  };
+
+  A['save-onboarding'] = function () {
+    let st = E.clone(C.state);
+    try {
+      st.accounts.forEach(function (a) {
+        const inp = document.getElementById('ob-' + a.id);
+        if (inp && inp.value.trim()) {
+          const v = E.toMinor(inp.value);
+          const idx = st.accounts.findIndex(function (x) { return x.id === a.id; });
+          st.accounts[idx] = Object.assign({}, st.accounts[idx], { opening: v });
+        }
+      });
+    } catch (e) { C.toast('في مبلغ غير صالح', 'bad'); return; }
+    st.settings.onboarded = true;
+    C.closeSheet();
+    C.commit(st, 'جاهز. سجّل أول حركة من +');
+  };
+
+  A['skip-onboarding'] = function () {
+    const st = E.clone(C.state);
+    st.settings.onboarded = true;
+    C.closeSheet();
+    C.commit(st);
+  };
+
+  A['onboarding'] = function () { window.MZ.forms.onboarding(); };
+
+  /* ---------------- القفل ---------------- */
+  window.MZ.forms.showLock = function () {
+    const lock = document.getElementById('lock');
+    let pin = '';
+    function paint() {
+      lock.hidden = false;
+      lock.innerHTML = '<div class="lock-mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04231d" stroke-width="2" stroke-linecap="round"><path d="M12 4v3M5 7h14M7 7l-3 6h6zM17 7l-3 6h6zM12 7v10M8 20h8"/></svg></div>' +
+        '<div style="font-size:17px;font-weight:700">ميزان مقفول</div>' +
+        '<div class="card-sub">ادخل الـ PIN</div>' +
+        '<div class="pin-dots">' + [0, 1, 2, 3].map(function (i) { return '<i class="' + (i < pin.length ? 'on' : '') + '"></i>'; }).join('') + '</div>' +
+        '<div class="pin-pad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (n) {
+          return '<button data-pin="' + n + '">' + n + '</button>';
+        }).join('') + '<button data-pin="del">⌫</button><button data-pin="0">0</button><button data-pin="ok">✓</button></div>' +
+        '<div id="pin-err" style="color:var(--neg);font-size:12.5px;min-height:18px"></div>';
+      Array.prototype.forEach.call(lock.querySelectorAll('[data-pin]'), function (b) {
+        b.addEventListener('click', async function () {
+          const k = b.getAttribute('data-pin');
+          if (k === 'del') pin = pin.slice(0, -1);
+          else if (k === 'ok') {
+            const h = await S.hashPin(pin);
+            if (h === C.state.settings.pinHash) {
+              lock.hidden = true;
+              C.locked = false;
+              C.render();
+              return;
+            }
+            pin = '';
+            document.getElementById('pin-err').textContent = 'PIN غلط';
+          } else if (pin.length < 4) pin += k;
+          paint();
+        });
+      });
+    }
+    paint();
+  };
+})();
