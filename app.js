@@ -150,7 +150,7 @@
     },
     renderChrome: function () {
       const header = document.getElementById('header');
-      const isSub = ['accounts', 'debts', 'goals', 'recurring', 'settings', 'health', 'assistant', 'backup', 'about'].indexOf(core.route) !== -1;
+      const isSub = ['accounts', 'debts', 'goals', 'recurring', 'settings', 'health', 'assistant', 'backup', 'about', 'audit'].indexOf(core.route) !== -1;
       header.innerHTML =
         '<div class="brand">' +
           (isSub
@@ -177,7 +177,7 @@
     subTitle: function () {
       return ({
         accounts: 'الحسابات', debts: 'الديون', goals: 'الأهداف', recurring: 'المتكررة', journal: 'يومياتي المالية',
-        settings: 'الإعدادات', health: 'الصحة المالية', assistant: 'المساعد', backup: 'النسخ الاحتياطي', about: 'عن ميزان'
+        settings: 'الإعدادات', health: 'الصحة المالية', assistant: 'المساعد', backup: 'النسخ الاحتياطي', about: 'عن ميزان', audit: 'تدقيق المحاسبة'
       })[core.route] || 'ميزان';
     },
     monthBar: function (opts) {

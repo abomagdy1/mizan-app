@@ -29,6 +29,7 @@
         '<div class="card"><div class="card-title" style="margin-bottom:6px">تحليل ومساعدة</div>' +
         row(ICON.shield, 'الصحة المالية', 'المؤشر وعوامله', 'health', String(E.healthScore(s, C.month).score)) +
         row(ICON.spark, 'المساعد المالي', 'أسئلة عن فلوسك · محلي بالكامل', 'assistant') +
+        row(ICON.check, 'تدقيق المحاسبة', 'قواعد الحساب على بياناتك الحقيقية', 'audit') +
         '</div>' +
         '<div class="card"><div class="card-title" style="margin-bottom:6px">البيانات</div>' +
         row(ICON.lock, 'النسخ الاحتياطي والاسترجاع', 'نسخة مشفّرة بكلمة سر', 'backup') +

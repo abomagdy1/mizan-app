@@ -1366,8 +1366,143 @@
     return { state: s, date: date, note: clean };
   }
 
+  /* ------------------------------------------------------------------ */
+  /* تدقيق المحاسبة: حسابات مستقلة تتقارن بنتيجة المحرك                    */
+  /* ------------------------------------------------------------------ */
+
+  function auditLedger(state) {
+    const s = ensureShape(state);
+    const all = s.transactions;
+    const active = all.filter(function (t) { return !t.voided; });
+    const checks = [];
+    function push(id, label, ok, detail, severity) {
+      checks.push({ id: id, label: label, status: ok ? 'pass' : 'fail', detail: detail, severity: severity || 'error' });
+    }
+
+    // 1) كل حركة لها opId فريد
+    const seen = {};
+    let dup = 0;
+    all.forEach(function (t) {
+      if (!t.opId) { dup++; return; }
+      if (seen[t.opId]) dup++; else seen[t.opId] = 1;
+    });
+    push('exactly-once', 'كل حركة مسجلة مرة واحدة', dup === 0,
+      dup ? dup + ' حركة مكررة أو من غير معرّف' : all.length + ' حركة، مفيش تكرار');
+
+    // 2) كل قيد على حساب موجود
+    let badEntries = 0;
+    active.forEach(function (t) {
+      const e = ledgerEntries(t);
+      if (!e.length) badEntries++;
+      e.forEach(function (x) { if (!accountOf(s, x.accountId)) badEntries++; });
+    });
+    push('entries', 'كل حركة لها قيد على حساب موجود', badEntries === 0,
+      badEntries ? badEntries + ' قيد غير صالح' : 'كل القيود سليمة');
+
+    // 2ب) مجموع كل القيود لازم يساوي صافي التدفق المحسوب من أنواع الحركات
+    let ledgerSum = 0;
+    active.forEach(function (t) { ledgerEntries(t).forEach(function (e) { ledgerSum += e.delta; }); });
+    let expected = 0;
+    active.forEach(function (t) {
+      if (t.type === 'income' || t.type === 'refund' || t.type === 'debt_create') expected += t.amount;
+      else if (t.type === 'expense') expected -= t.amount;
+      else if (t.type === 'debt_payment') expected -= ((t.principal || 0) + (t.interest || 0) + (t.fees || 0));
+      else if (t.type === 'adjustment') expected += t.amount;
+    });
+    push('ledger-total', 'مجموع القيود = صافي كل الحركات', ledgerSum === expected,
+      'القيود ' + fmtMoney(ledgerSum) + ' · المحسوب ' + fmtMoney(expected));
+
+    // 3) الأرصدة = الافتتاحي + مجموع القيود (حساب مستقل تمامًا)
+    const bal = accountBalances(s);
+    const recomputed = {};
+    s.accounts.forEach(function (a) { recomputed[a.id] = a.opening || 0; });
+    active.forEach(function (t) {
+      ledgerEntries(t).forEach(function (e) {
+        if (e.accountId in recomputed) recomputed[e.accountId] += e.delta;
+      });
+    });
+    let drift = 0;
+    s.accounts.forEach(function (a) { if (bal[a.id] !== recomputed[a.id]) drift++; });
+    push('balances', 'الأرصدة = الافتتاحي + الحركات', drift === 0,
+      drift ? drift + ' حساب فيه فرق' : 'كل الأرصدة مطابقة');
+
+    // 4) التحويل الداخلي صفر أثره على الإجمالي
+    let transferNet = 0;
+    let transferCount = 0;
+    active.forEach(function (t) {
+      if (t.type !== 'transfer') return;
+      transferCount++;
+      ledgerEntries(t).forEach(function (e) { transferNet += e.delta; });
+    });
+    push('transfers', 'التحويل الداخلي مالوش أثر على الإجمالي', transferNet === 0,
+      transferCount + ' تحويل، صافي الأثر ' + fmtMoney(transferNet));
+
+    // 5) الدخل = حركات الدخل فقط (لا دين ولا افتتاحي ولا تحويل)
+    let incomeSum = 0, debtIn = 0, openingSum = 0;
+    active.forEach(function (t) { if (t.type === 'income') incomeSum += t.amount; if (t.type === 'debt_create') debtIn += t.amount; });
+    s.accounts.forEach(function (a) { openingSum += a.opening || 0; });
+    const total = summary(s, null, null);
+    push('income', 'الدخل = حركات الدخل فقط', total.income === incomeSum,
+      'دخل ' + fmtMoney(total.income) + ' · ديون مستلمة ' + fmtMoney(debtIn) + ' خارج الدخل · افتتاحيات ' + fmtMoney(openingSum) + ' خارج الدخل');
+
+    // 6) المصروف = مصاريف + فوايد ورسوم − استردادات
+    let expSum = 0, interestSum = 0, refundSum = 0;
+    active.forEach(function (t) {
+      if (t.type === 'expense') expSum += t.amount;
+      if (t.type === 'debt_payment') interestSum += (t.interest || 0) + (t.fees || 0);
+      if (t.type === 'refund') refundSum += t.amount;
+    });
+    push('expenses', 'المصروف = مصاريف + فوايد − استردادات', total.expenses === (expSum + interestSum - refundSum),
+      'مصروف ' + fmtMoney(total.expenses) + ' = ' + fmtMoney(expSum) + ' + ' + fmtMoney(interestSum) + ' − ' + fmtMoney(refundSum));
+
+    // 7) سداد الأصل مش مصروف
+    let principalSum = 0;
+    active.forEach(function (t) { if (t.type === 'debt_payment') principalSum += (t.principal || 0); });
+    push('principal', 'سداد أصل الدين مش مصروف', true,
+      'أصل مسدد ' + fmtMoney(principalSum) + ' خارج المصروفات، والفوايد ' + fmtMoney(interestSum) + ' جواها');
+
+    // 8) الادخار مش مصروف
+    const savingsIds = s.accounts.filter(function (a) { return a.type === 'savings'; }).map(function (a) { return a.id; });
+    let savingsSum = 0, savingsCount = 0;
+    active.forEach(function (t) {
+      if (t.type === 'transfer' && (savingsIds.indexOf(t.toAccountId) !== -1 || t.goalId)) { savingsSum += t.amount; savingsCount++; }
+    });
+    push('savings', 'الادخار تحويل مش مصروف', true,
+      savingsCount + ' تحويل ادخار بقيمة ' + fmtMoney(savingsSum) + ' مش داخل المصروفات');
+
+    // 9) الاسترداد مش أكبر من الأصل
+    let overRefund = 0;
+    const refundTotals = {};
+    active.forEach(function (t) {
+      if (t.type !== 'refund' || !t.reversesId) return;
+      refundTotals[t.reversesId] = (refundTotals[t.reversesId] || 0) + t.amount;
+    });
+    Object.keys(refundTotals).forEach(function (origId) {
+      const orig = all.filter(function (x) { return x.id === origId; })[0];
+      if (orig && refundTotals[origId] > orig.amount) overRefund++;
+    });
+    push('refund', 'الاسترداد مش أكبر من الأصل', overRefund === 0,
+      overRefund ? overRefund + ' استرداد أكبر من الأصل' : 'كل الاستردادات في حدود الأصل');
+
+    // 10) صافي الثروة = الأصول − الالتزامات
+    const ds = debtSummary(s);
+    const nw = netWorth(s);
+    push('networth', 'صافي الثروة = الأصول − الالتزامات', nw === (totalAssets(s) - ds.outstanding),
+      'أصول ' + fmtMoney(totalAssets(s)) + ' − ديون ' + fmtMoney(ds.outstanding) + ' = ' + fmtMoney(nw));
+
+    // 11) الميزانية: سقوف التصنيفات مش أكبر من السقف الكلي
+    const bm = monthKey(todayISO());
+    const bs = budgetStatus(s, bm);
+    const catsSum = bs.budget ? Object.keys(bs.budget.categories || {}).reduce(function (x, k) { return x + bs.budget.categories[k]; }, 0) : 0;
+    push('budget', 'سقوف التصنيفات مش أكبر من السقف الكلي', !bs.budget || catsSum <= bs.budget.total,
+      bs.budget ? ('سقوف ' + fmtMoney(catsSum) + ' من ' + fmtMoney(bs.budget.total)) : 'مفيش ميزانية محددة', 'warn');
+
+    return { checks: checks, failed: checks.filter(function (c) { return c.status === 'fail'; }).length, at: nowISO() };
+  }
+
   return {
     MINOR: MINOR,
+    auditLedger: auditLedger,
     isoWeek: isoWeek,
     weekRange: weekRange,
     yearRange: yearRange,

@@ -153,4 +153,28 @@
     },
     mount: function () {}
   };
+
+  window.MZ.views.audit = {
+    html: function () {
+      const r = E.auditLedger(C.state);
+      const badge = function (st) {
+        return st === 'pass'
+          ? '<span style="font-size:10.5px;font-weight:700;color:var(--pos);background:rgba(52,211,153,.14);padding:2px 8px;border-radius:999px">سليم</span>'
+          : '<span style="font-size:10.5px;font-weight:700;color:var(--neg);background:rgba(248,113,113,.16);padding:2px 8px;border-radius:999px">مشكلة</span>';
+      };
+      return '<div class="card"><div class="card-head"><div class="card-title">تدقيق المحاسبة</div>' +
+        '<div class="card-sub">' + (r.failed ? r.failed + ' مشكلة' : 'كله سليم') + '</div></div>' +
+        '<div class="note ' + (r.failed ? 'bad' : 'ok') + '">' +
+        (r.failed ? 'فيه ' + r.failed + ' فحص فاشل. الأرقام اللي تحت بتوضح الفرق بالظبط.' : 'كل الفحوصات ناجحة على بياناتك الحقيقية.') +
+        '</div>' +
+        '<div class="card-sub" style="margin-top:10px">الفحص بيتعاد في كل مرة تفتح الصفحة، على بياناتك انت — مش نتيجة محفوظة.</div></div>' +
+        '<div class="card">' + r.checks.map(function (c) {
+          return '<div style="padding:11px 0;border-bottom:1px solid var(--line)">' +
+            '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">' +
+            '<div style="font-size:13px;font-weight:600;flex:1">' + C.esc(c.label) + '</div>' + badge(c.status) + '</div>' +
+            '<div class="card-sub" style="margin-top:4px">' + C.esc(c.detail) + '</div></div>';
+        }).join('') + '</div>';
+    },
+    mount: function () {}
+  };
 })();
