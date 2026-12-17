@@ -11,7 +11,7 @@
   /* ---------------- الديون ---------------- */
   A['add-debt'] = function () {
     C.openSheet('<h2 id="sheet-title">دين جديد</h2>' +
-      '<div class="sheet-sub">استلام الدين بيزوّد فلوسك والتزامك، ومش بيتحسب دخل.</div>' +
+      '<div class="sheet-sub">لو الدين قديم والفلوس اتاخدت واتصرفت قبل كده، التطبيق بيسجله التزام عليك بس — مش بيزوّد فلوسك الحالية. لو لسه مستلم الفلوس دلوقتي، سجّلها كاستلام.</div>' +
       F.field('اسم الدين', 'd-name', F.input('d-name', 'type="text" maxlength="60" placeholder="قرض بنكي، تقسيط موبايل…"')) +
       F.field('النوع', 'd-type', '<select class="input" id="d-type">' +
         ['personal', 'bank', 'card', 'installment', 'other'].map(function (t) {
@@ -21,30 +21,60 @@
       F.field('نسبة الفايدة السنوية %', 'd-rate', '<input class="input num" id="d-rate" type="text" inputmode="decimal" placeholder="0" value="0">') +
       F.field('القسط الشهري (ج.م)', 'd-inst', F.amountInput('d-inst'), 'اختياري — بيدخل في حساب خطة السداد') +
       F.field('عدد الأقساط', 'd-count', '<input class="input num" id="d-count" type="number" min="0" value="0">') +
-      F.field('الحساب اللي استلمت فيه', 'd-acc', '<select class="input" id="d-acc">' + F.accountOptions('acc-cash') + '</select>') +
+      F.field('الدين ده إيه؟', 'd-mode', '<select class="input" id="d-mode">' +
+        '<option value="new">استلمت الفلوس دلوقتي</option>' +
+        '<option value="old">دين قديم — الفلوس اتاخدت واتصرفت قبل كده</option></select>',
+        '«دين قديم» بيسجّل الالتزام بس من غير ما يزوّد رصيدك.') +
+      F.field('عدد الأقساط اللي دفعتها قبل ما تسجله', 'd-paid', '<input class="input num" id="d-paid" type="number" min="0" value="0">',
+        'بتتخصم من المتبقي على طول — مثال: دين 20 قسط دفعت منهم 10، المتبقي 10 أقساط بس.') +
+      F.field('الحساب اللي استلمت فيه', 'd-acc', '<select class="input" id="d-acc">' + F.accountOptions('acc-cash') + '</select>',
+        'بيتستخدم بس لو اخترت «استلمت الفلوس دلوقتي».') +
       F.field('تاريخ البداية', 'd-start', F.dateInput('d-start')) +
       F.field('تاريخ الاستحقاق القادم (اختياري)', 'd-due', '<input class="input" id="d-due" type="date">') +
       '<div class="sheet-actions"><button class="btn" data-action="close-sheet">إلغاء</button>' +
-      '<button class="btn btn-primary" data-action="save-debt">حفظ</button></div>');
+      '<button class="btn btn-primary" data-action="save-debt">حفظ</button></div>', function () {
+      // لو التاريخ اللي اختاره فات بفترة، بنحوّل الاختيار لـ«دين قديم» ظاهر قدامه (ويقدر يرجّعه)
+      const startEl = document.getElementById('d-start');
+      const modeEl = document.getElementById('d-mode');
+      let touched = false;
+      if (modeEl) modeEl.addEventListener('change', function () { touched = true; });
+      if (startEl && modeEl) {
+        startEl.addEventListener('change', function () {
+          if (touched) return;
+          const v = startEl.value;
+          if (!v) return;
+          const days = (Date.now() - new Date(v + 'T00:00:00').getTime()) / 86400000;
+          if (days > 45) modeEl.value = 'old';
+        });
+      }
+    });
   };
 
   A['save-debt'] = function () {
     const amount = F.parseAmt('d-amount');
     if (amount === null) return;
+    const mode = F.val('d-mode') || 'old';
+    const inst = (function () { try { return E.toMinor(F.val('d-inst') || '0'); } catch (e) { return 0; } })();
+    const paidCount = Math.max(0, Number(F.val('d-paid') || 0) || 0);
     try {
       const res = E.addDebt(C.state, {
         name: F.val('d-name') || 'دين',
         type: F.val('d-type'),
         originalAmount: amount,
         annualRate: Number(F.val('d-rate') || 0),
-        installment: (function () { try { return E.toMinor(F.val('d-inst') || '0'); } catch (e) { return 0; } })(),
+        installment: inst,
         installments: Number(F.val('d-count') || 0),
         accountId: F.val('d-acc'),
         startDate: F.val('d-start') || E.todayISO(),
-        dueDate: F.val('d-due') || null
+        dueDate: F.val('d-due') || null,
+        cashIn: mode === 'new',
+        prepaid: mode === 'old' && inst > 0 ? Math.min(amount, paidCount * inst) : 0
       });
       C.closeSheet();
-      C.commit(res.state, 'تم تسجيل الدين ' + C.fmt(amount));
+      const remaining = E.debtRemainingPrincipal(res.state, res.debt.id);
+      C.commit(res.state, mode === 'new'
+        ? 'تم تسجيل الدين ' + C.fmt(amount) + ' — اتضاف لرصيدك كالتزام'
+        : 'تم تسجيل الدين — المتبقي ' + C.fmt(remaining) + '، من غير ما يتزوّد رصيدك');
     } catch (e) { C.toast(e.message, 'bad'); }
   };
 
@@ -106,7 +136,58 @@
           '<div class="li-sub">أصل ' + C.bare(t.principal) + ' · فايدة ' + C.bare(t.interest) + ' · رسوم ' + C.bare(t.fees) + '</div></div>' +
           '<div class="li-amount num">' + C.bare(t.principal + t.interest + t.fees) + '</div></div>';
       }).join('') + '</div>' : '<div class="empty">مفيش سدادات مسجلة.</div>') +
+      (debt.installment ? '<div class="card" style="margin-bottom:14px"><div class="card-title" style="margin-bottom:8px">أقساط مدفوعة قبل التسجيل</div>' +
+        '<div class="card-sub">لو دفعت أقساط قبل ما تسجّل الدين، دخّلها هنا عشان المتبقي يطلع صح.</div>' +
+        F.field('عدد الأقساط المدفوعة', 'dp-count', '<input class="input num" id="dp-count" type="number" min="0" value="' +
+          (debt.prepaid && debt.installment ? Math.floor(debt.prepaid / debt.installment) : 0) + '">') +
+        '<button class="btn btn-sm btn-block" data-action="debt-prepaid" data-id="' + id + '">حفظ الأقساط المدفوعة</button></div>' : '') +
+      (function () {
+        const cash = E.debtCashInTxn(s, id);
+        if (!cash) return '';
+        return '<div class="card" style="border-color:rgba(245,158,11,.35);margin-bottom:14px">' +
+          '<div class="card-head"><div class="card-title">الدين ده متسجل كاستلام فلوس</div></div>' +
+          '<div class="card-sub">فيه حركة استلام ' + C.fmt(cash.amount) + ' بتاريخ ' + C.dayLabel(cash.date) +
+          ' بتزوّد رصيدك. لو الفلوس دي اتاخدت واتصرفت قبل كده (دين قديم)، الحركة دي بتخلي فلوسك المتاحة أعلى من الحقيقة.</div>' +
+          '<div style="margin-top:12px"><button class="btn btn-sm btn-block" data-action="debt-old" data-id="' + id + '">اعتبرها دين قديم — شيل حركة الاستلام</button></div></div>';
+      })() +
       '<button class="btn btn-primary btn-block" data-action="pay-debt" data-id="' + id + '">سداد جديد</button>');
+  };
+
+  A['debt-prepaid'] = function (el, id) {
+    const debt = C.state.debts.filter(function (d) { return d.id === id; })[0];
+    if (!debt) return;
+    const count = Math.max(0, Number(F.val('dp-count') || 0) || 0);
+    const prepaid = Math.min(debt.originalAmount, count * (debt.installment || 0));
+    const st = E.clone(C.state);
+    const idx = st.debts.findIndex(function (d) { return d.id === id; });
+    st.debts[idx] = Object.assign({}, st.debts[idx], { prepaid: prepaid });
+    st.updatedAt = E.nowISO();
+    C.closeSheet();
+    C.commit(st, 'المتبقي بقى ' + C.fmt(E.debtRemainingPrincipal(st, id)));
+  };
+
+  A['migration-ok'] = function () {
+    const st = E.clone(C.state);
+    st.settings.migrations = Object.assign({}, st.settings.migrations || {}, { noticeSeen: true });
+    C.commit(st);
+  };
+
+  A['debt-old'] = function (el, id) {
+    const debt = C.state.debts.filter(function (d) { return d.id === id; })[0];
+    if (!debt) return;
+    C.openSheet('<h2 id="sheet-title">تحويل الدين لدين قديم</h2>' +
+      '<div class="note bad" style="margin-bottom:14px">هيتم إلغاء حركة استلام ' + C.fmt(debt.originalAmount) +
+      ' من رصيدك. الالتزام والمتبقي مش هيتغيروا — بس الفلوس المتاحة هترجع للواقع.</div>' +
+      '<div class="sheet-actions"><button class="btn" data-action="debt-menu" data-id="' + id + '">رجوع</button>' +
+      '<button class="btn btn-primary" data-action="debt-old-confirm" data-id="' + id + '">تأكيد</button></div>');
+  };
+
+  A['debt-old-confirm'] = function (el, id) {
+    try {
+      const res = E.markDebtAsExisting(C.state, id);
+      C.closeSheet();
+      C.commit(res.state, 'تم تحويل الدين لدين قديم — اتشالت حركة الاستلام');
+    } catch (e) { C.toast(e.message, 'bad'); }
   };
 
   A['calc-strategy'] = function () {

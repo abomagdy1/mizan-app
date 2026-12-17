@@ -250,6 +250,12 @@
     let st = res.state;
     if (!st) st = E.emptyState();
     st = E.ensureShape(st);
+    // ترحيل تلقائي عند الفتح: تصحيح الديون القديمة اللي كانت بتزوّد الرصيد
+    let migrated = null;
+    try {
+      const mig = E.migrateOldDebts(st);
+      if (mig.changes && mig.changes.length) { st = mig.state; migrated = mig.changes; S.saveNow(st).catch(function () {}); }
+    } catch (e) { /* الترحيل ميفشّلش فتح التطبيق */ }
     core.state = st;
     document.documentElement.setAttribute('data-theme', st.settings.theme || 'dark');
     const r = (location.hash || '').replace('#/', '');
@@ -262,6 +268,14 @@
     if (!st.settings.onboarded && !core.seenIntro()) window.MZ.forms.onboarding();
     if (res.recovered) {
       core.toast('رجّعت بياناتك المحفوظة (' + (st.transactions || []).length + ' حركة)');
+    }
+    if (migrated && migrated.length) {
+      const first = migrated[0];
+      setTimeout(function () {
+        core.toast('اتصلح حساب ' + (migrated.length === 1 ? ('دين «' + first.name + '»') : (migrated.length + ' ديون قديمة')) +
+          ': اتشالت حركة استلام ' + E.fmtMoney(first.amount) + ' من الرصيد');
+      }, 900);
+      core.migrationNotice = migrated;
     }
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       navigator.serviceWorker.register('sw.js').catch(function () {});

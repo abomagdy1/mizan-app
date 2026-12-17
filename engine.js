@@ -527,7 +527,9 @@
     const debt = debtOf(ensureShape(state), debtId);
     if (!debt) return 0;
     const paid = debtPayments(state, debtId).reduce(function (s, t) { return s + (t.principal || 0); }, 0);
-    return Math.max(0, debt.originalAmount - paid);
+    // الأقساط اللي اتدفعت قبل ما الدين يتسجل في التطبيق بتقلل المتبقي برضه
+    const prepaid = Number.isInteger(debt.prepaid) ? debt.prepaid : 0;
+    return Math.max(0, debt.originalAmount - prepaid - paid);
   }
 
   function debtPaidInterest(state, debtId) {
@@ -557,18 +559,29 @@
       createdAt: nowISO(),
       archived: false
     };
+    // دين قديم: الفلوس اتاخدت واتصرفت قبل ما يتسجل — التزام بس، من غير أي حركة فلوس
+    const cashIn = input.cashIn !== false;
+    const prepaid = Math.max(0, Math.min(original, Number.isInteger(input.prepaid) ? input.prepaid : 0));
+    debt.prepaid = prepaid;
+    debt.cashIn = cashIn;
     s.debts.push(debt);
+    if (!cashIn) {
+      auditPush(s, 'debt.create', { debtId: debt.id, amount: original, prepaid: prepaid, cashIn: false });
+      s.updatedAt = nowISO();
+      return { state: s, debt: debt, txn: null };
+    }
     // rule 8: استلام الدين يزيد الفلوس والالتزام، ومش دخل
     const res = addTransaction(s, {
       type: 'debt_create',
       date: input.startDate || todayISO(),
       amount: original,
       accountId: input.accountId,
+      debtId: debt.id,
       note: 'استلام دين: ' + debt.name,
       opId: input.opId || uid('op-debt'),
       source: 'debt'
     });
-    auditPush(res.state, 'debt.create', { debtId: debt.id, amount: original });
+    auditPush(res.state, 'debt.create', { debtId: debt.id, amount: original, cashIn: true });
     return { state: res.state, debt: debt, txn: res.txn };
   }
 
@@ -598,9 +611,68 @@
     const debt = debtOf(s, debtId);
     if (!debt) return null;
     const payments = debtPayments(s, debtId).filter(function (t) { return t.principal > 0; });
-    if (!payments.length) return debt.dueDate || debt.startDate || null;
+    if (!payments.length) {
+      if (debt.dueDate) return debt.dueDate;
+      const prepaidCount = debt.installment ? Math.floor((debt.prepaid || 0) / debt.installment) : 0;
+      if (prepaidCount > 0 && debt.startDate) return addMonthsToDate(debt.startDate, prepaidCount);
+      return debt.startDate || null;
+    }
     const last = payments.map(function (t) { return t.date; }).sort().pop();
     return addMonthsToDate(last, 1);
+  }
+
+  function debtCashInTxn(state, debtId) {
+    const s = ensureShape(state);
+    const debt = debtOf(s, debtId);
+    if (!debt) return null;
+    return s.transactions.filter(function (t) {
+      if (t.voided || t.type !== 'debt_create') return false;
+      if (t.debtId) return t.debtId === debtId;
+      // ديون قديمة اتسجلت قبل ما نربط الحركة بالدين: مطابقة بالاسم والمبلغ
+      return t.note === 'استلام دين: ' + debt.name && t.amount === debt.originalAmount;
+    })[0] || null;
+  }
+
+  // تحويل الدين لـ«دين قديم»: إلغاء حركة الاستلام وإسقاطها من الرصيد
+  function markDebtAsExisting(state, debtId) {
+    let s = ensureShape(state);
+    const debt = debtOf(s, debtId);
+    if (!debt) throw new Error('الدين غير موجود');
+    const txn = debtCashInTxn(s, debtId);
+    if (txn) s = voidTransaction(s, txn.id, 'دين قديم: الفلوس اتاخدت واتصرفت قبل التسجيل').state;
+    s = clone(s);
+    const idx = s.debts.findIndex(function (d) { return d.id === debtId; });
+    s.debts[idx] = Object.assign({}, s.debts[idx], { cashIn: false });
+    auditPush(s, 'debt.markExisting', { debtId: debtId });
+    s.updatedAt = nowISO();
+    return { state: s, voidedTxnId: txn ? txn.id : null };
+  }
+
+  // ترحيل تلقائي: الديون القديمة اللي اتسجلت كأن الفلوس اتقبضت النهارده/في الماضي القريب
+  // بتتشال منها حركة الاستلام، لأن الفلوس دي اتاخدت واتصرفت خلاص. الالتزام بيفضل زي ما هو.
+  function migrateOldDebts(state, today) {
+    let s = clone(ensureShape(state));
+    const t = today || todayISO();
+    const cutoff = addMonthsToDate(t, -1);
+    const changes = [];
+    (s.debts || []).forEach(function (d) {
+      if (d.cashIn === false) return;              // متسجل صح أصلًا كدين قديم
+      if (d.cashIn === true) return;               // المستخدم اختار «استلمت الفلوس دلوقتي» بعد التحديث
+      const txn = debtCashInTxn(s, d.id);
+      if (!txn || txn.voided) return;
+      if (String(txn.date) >= cutoff) return;      // استلام حديث: سايبه زي ما هو
+      s = voidTransaction(s, txn.id, 'ترحيل: دين قديم — حركة الاستلام بتزوّد الرصيد بالغلط').state;
+      const idx = s.debts.findIndex(function (x) { return x.id === d.id; });
+      s.debts[idx] = Object.assign({}, s.debts[idx], { cashIn: false });
+      changes.push({ debtId: d.id, name: d.name, amount: txn.amount, date: txn.date });
+    });
+    if (changes.length) {
+      s = clone(s);
+      s.settings.migrations = Object.assign({}, s.settings.migrations || {}, { debtsFixedAt: nowISO() });
+      auditPush(s, 'migrate.oldDebts', { count: changes.length });
+      s.updatedAt = nowISO();
+    }
+    return { state: s, changes: changes };
   }
 
   function debtSummary(state, today) {
@@ -610,7 +682,8 @@
     const rows = s.debts.filter(function (d) { return !d.archived; }).map(function (d) {
       const rem = debtRemainingPrincipal(s, d.id);
       const next = nextInstallmentDate(s, d.id);
-      const paidCount = debtPayments(s, d.id).filter(function (p) { return p.principal > 0; }).length;
+      const prepaidCount = d.installment ? Math.floor((d.prepaid || 0) / d.installment) : 0;
+      const paidCount = debtPayments(s, d.id).filter(function (p) { return p.principal > 0; }).length + prepaidCount;
       const isOverdue = rem > 0 && next && next < t;
       const isUpcoming = rem > 0 && next && next >= t && next <= addMonthsToDate(t, 1);
       outstanding += rem;
@@ -1550,6 +1623,9 @@
     payDebt: payDebt,
     debtSummary: debtSummary,
     debtRemainingPrincipal: debtRemainingPrincipal,
+    debtCashInTxn: debtCashInTxn,
+    markDebtAsExisting: markDebtAsExisting,
+    migrateOldDebts: migrateOldDebts,
     debtPayments: debtPayments,
     nextInstallmentDate: nextInstallmentDate,
     simulatePayoff: simulatePayoff,

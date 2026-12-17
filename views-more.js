@@ -71,7 +71,15 @@
     html: function () {
       const s = C.state;
       const ds = E.debtSummary(s);
-      let html = '<div class="grid-3">' +
+      let html = '';
+      const mig = (s.settings.migrations || {});
+      if (mig.debtsFixedAt && !mig.noticeSeen) {
+        html += '<div class="card" style="border-color:rgba(32,185,154,.35)">' +
+          '<div class="card-head"><div class="card-title">اتصلح حساب دين قديم</div></div>' +
+          '<div class="card-sub">الديون اللي سجّلتها قبل التحديث وكانت بتزوّد رصيدك اتصلحت تلقائي: اتشالت حركة استلام الفلوس، والالتزام والمتبقي زي ما هما. الفلوس المتاحة بقت تعكس الواقع.</div>' +
+          '<div style="margin-top:12px"><button class="btn btn-sm btn-block" data-action="migration-ok">تمام، فهمت</button></div></div>';
+      }
+      html += '<div class="grid-3">' +
         '<div class="tile"><div class="k">متبقي</div><div class="v num neg">' + C.bare(ds.outstanding) + '</div></div>' +
         '<div class="tile"><div class="k">أقساط/شهر</div><div class="v num">' + C.bare(ds.monthly) + '</div></div>' +
         '<div class="tile"><div class="k">فوائد مدفوعة</div><div class="v num">' + C.bare(ds.interestPaid) + '</div></div>' +
