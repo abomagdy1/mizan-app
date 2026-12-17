@@ -330,6 +330,13 @@
     C.month = next;
     C.render();
   };
+  A['txn-restore'] = function (el, id) {
+    try {
+      const res = E.restoreVoidedTxn(C.state, id);
+      C.commit(res.state, 'رجّعت الحركة');
+    } catch (e) { C.toast(e.message, 'bad'); }
+  };
+
   A['filter-type'] = function (el, id) {
     C.filters.type = id;
     C.render();

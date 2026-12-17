@@ -8,12 +8,17 @@
   const txnRow = window.MZ.ui.txnRow;
 
   const TYPE_FILTERS = [
-    ['all', 'الكل'], ['expense', 'مصروف'], ['income', 'دخل'], ['transfer', 'تحويل'], ['debt_payment', 'سداد دين']
+    ['all', 'الكل'], ['expense', 'مصروف'], ['income', 'دخل'], ['transfer', 'تحويل'], ['debt_payment', 'سداد دين'], ['voided', 'الملغاة']
   ];
 
   function filtered() {
     const f = C.filters;
     const range = E.monthRange(C.month);
+    if (f.type === 'voided') {
+      // كل الحركات الملغاة (مش مقصورة على الشهر) عشان يرجّع أي حاجة اتلغت غلط
+      return (C.state.transactions || []).filter(function (t) { return t.voided; })
+        .sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+    }
     let list = E.activeTxns(C.state).filter(function (t) { return E.inRange(t.date, range.from, range.to); });
     if (f.type !== 'all') list = list.filter(function (t) { return t.type === f.type; });
     if (f.q) {
@@ -36,6 +41,15 @@
     if (!list.length) {
       return C.emptyState('📄', 'مفيش معاملات في الفترة دي', 'غيّر الشهر أو الفلتر، أو سجّل حركة جديدة من زر +',
         '<button class="btn btn-primary btn-sm" data-action="quick-add">إضافة حركة</button>');
+    }
+    if (C.filters.type === 'voided') {
+      return '<div class="card-sub" style="margin:8px 0">كل الحركات الملغاة (' + list.length + ')</div>' + (list.map(function (t) {
+        return '<div class="list-item"><div class="li-body"><div class="li-title">' + C.esc(t.note || E.TX_LABEL[t.type]) +
+          ' <span style="color:var(--muted);font-size:11px">(ملغاة)</span></div>' +
+          '<div class="li-sub">' + C.dayLabel(t.date) + ' · ' + C.esc(E.TX_LABEL[t.type]) + ' · ' + C.bare(t.amount) +
+          (t.voidReason ? ' · ' + C.esc(t.voidReason) : '') + '</div></div>' +
+          '<button class="btn btn-sm" data-action="txn-restore" data-id="' + t.id + '">رجّع</button></div>';
+      }).join('') || C.emptyState('↩️', 'مفيش حركات ملغاة', 'أي حركة تتلغي هتظهر هنا وتقدر ترجّعها.'));
     }
     const groups = {};
     list.forEach(function (t) { (groups[t.date] = groups[t.date] || []).push(t); });

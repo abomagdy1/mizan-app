@@ -611,8 +611,8 @@
     const debt = debtOf(s, debtId);
     if (!debt) return null;
     const t = today || todayISO();
-    // تاريخ استحقاق صريح بياخد الأولوية دايمًا
-    if (debt.dueDate && debt.dueDate >= t) return debt.dueDate;
+    // تاريخ استحقاق صريح بياخد الأولوية دايمًا — حتى لو فات، عشان التأخير يبان
+    if (debt.dueDate) return debt.dueDate;
     const payments = debtPayments(s, debtId).filter(function (tx) { return tx.principal > 0; });
     let next;
     if (!payments.length) {
@@ -623,8 +623,9 @@
       next = addMonthsToDate(last, 1);
     }
     if (!next) return null;
-    // أقساط شهرية: لو التاريخ اللي طلع فات، القسط الجاي هو أول شهر جاي مش متسدد
-    if (next < t && (debt.installment || 0) > 0 && !debt.dueDate) {
+    // الترحيل لمستقبل بيحصل بس للدين القديم اللي مفيش عليه سدادات مسجلة في التطبيق،
+    // عشان التأخير الحقيقي (بعد السداد) ما يتخفيش
+    if (!payments.length && next < t && (debt.installment || 0) > 0) {
       let guard = 0;
       while (next < t && guard < 600) { next = addMonthsToDate(next, 1); guard++; }
     }
@@ -641,6 +642,17 @@
       // ديون قديمة اتسجلت قبل ما نربط الحركة بالدين: مطابقة بالاسم والمبلغ
       return t.note === 'استلام دين: ' + debt.name && t.amount === debt.originalAmount;
     })[0] || null;
+  }
+
+  function restoreVoidedTxn(state, txnId) {
+    let s = clone(ensureShape(state));
+    const idx = s.transactions.findIndex(function (t) { return t.id === txnId; });
+    if (idx === -1) throw new Error('المعاملة غير موجودة');
+    if (!s.transactions[idx].voided) return { state: s };
+    s.transactions[idx] = Object.assign({}, s.transactions[idx], { voided: false, restoredAt: nowISO(), voidReason: '' });
+    auditPush(s, 'txn.restore', { txnId: txnId });
+    s.updatedAt = nowISO();
+    return { state: s };
   }
 
   // تحويل الدين لـ«دين قديم»: إلغاء حركة الاستلام وإسقاطها من الرصيد
@@ -671,6 +683,11 @@
       const txn = debtCashInTxn(s, d.id);
       if (!txn || txn.voided) return;
       if (String(txn.date) >= cutoff) return;      // استلام حديث: سايبه زي ما هو
+      // العمر لوحده مش كفاية: لازم دليل إن ده دين قديم بيتسدد فعلًا
+      const hasPayments = debtPayments(s, d.id).some(function (p) { return p.principal > 0; });
+      const hasPrepaid = (d.prepaid || 0) > 0;
+      const hasDue = !!d.dueDate;
+      if (!hasPayments && !hasPrepaid && !hasDue) return;
       s = voidTransaction(s, txn.id, 'ترحيل: دين قديم — حركة الاستلام بتزوّد الرصيد بالغلط').state;
       const idx = s.debts.findIndex(function (x) { return x.id === d.id; });
       s.debts[idx] = Object.assign({}, s.debts[idx], { cashIn: false });
@@ -1621,6 +1638,7 @@
     addTransaction: addTransaction,
     updateTransaction: updateTransaction,
     voidTransaction: voidTransaction,
+    restoreVoidedTxn: restoreVoidedTxn,
     setOpeningBalance: setOpeningBalance,
     addAccount: addAccount,
     addCategory: addCategory,

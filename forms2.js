@@ -142,6 +142,16 @@
           (debt.prepaid && debt.installment ? Math.floor(debt.prepaid / debt.installment) : 0) + '">') +
         '<button class="btn btn-sm btn-block" data-action="debt-prepaid" data-id="' + id + '">حفظ الأقساط المدفوعة</button></div>' : '') +
       (function () {
+        // لو فيه حركة استلام ملغاة (بترحيل أو بتحويل يدوي) نسمح برجوعها
+        const voided = (s.transactions || []).filter(function (t) {
+          return t.voided && t.type === 'debt_create' && (t.debtId === id || t.note === 'استلام دين: ' + debt.name);
+        })[0];
+        if (!voided) return '';
+        return '<div class="card" style="margin-bottom:14px"><div class="card-sub">حركة استلام ' + C.fmt(voided.amount) +
+          ' بتاريخ ' + C.dayLabel(voided.date) + ' ملغاة حاليًا (مش محسوبة في رصيدك).</div>' +
+          '<div style="margin-top:10px"><button class="btn btn-sm btn-block" data-action="txn-restore-debt" data-id="' + voided.id + '">رجّع حركة الاستلام</button></div></div>';
+      })() +
+      (function () {
         const cash = E.debtCashInTxn(s, id);
         if (!cash) return '';
         return '<div class="card" style="border-color:rgba(245,158,11,.35);margin-bottom:14px">' +
@@ -151,6 +161,20 @@
           '<div style="margin-top:12px"><button class="btn btn-sm btn-block" data-action="debt-old" data-id="' + id + '">اعتبرها دين قديم — شيل حركة الاستلام</button></div></div>';
       })() +
       '<button class="btn btn-primary btn-block" data-action="pay-debt" data-id="' + id + '">سداد جديد</button>');
+  };
+
+  A['txn-restore-debt'] = function (el, txnId) {
+    try {
+      const res = E.restoreVoidedTxn(C.state, txnId);
+      const st = E.clone(res.state);
+      const txn = st.transactions.filter(function (t) { return t.id === txnId; })[0];
+      if (txn && txn.debtId) {
+        const idx = st.debts.findIndex(function (d) { return d.id === txn.debtId; });
+        if (idx !== -1) st.debts[idx] = Object.assign({}, st.debts[idx], { cashIn: true });
+      }
+      C.closeSheet();
+      C.commit(st, 'رجّعت حركة الاستلام — الفلوس رجعت للرصيد');
+    } catch (e) { C.toast(e.message, 'bad'); }
   };
 
   A['debt-prepaid'] = function (el, id) {
