@@ -147,6 +147,7 @@
     ['cat-education', 'تعليم', 'essential'],
     ['cat-phone', 'اتصالات وإنترنت', 'essential'],
     ['cat-debts', 'فوائد ورسوم', 'essential'],
+    ['cat-smoke', 'دخان', 'discretionary'],
     ['cat-shop', 'تسوق', 'discretionary'],
     ['cat-fun', 'ترفيه وخروجات', 'discretionary'],
     ['cat-other', 'مصروفات أخرى', 'discretionary']
@@ -213,6 +214,13 @@
     ['accounts', 'categories', 'transactions', 'debts', 'budgets', 'goals', 'recurring', 'audit'].forEach(function (k) {
       if (!Array.isArray(out[k])) out[k] = [];
     });
+    // ترحيل: تصنيفات افتراضية جديدة (زي «دخان») بتتضاف للنسخ الموجودة مرة واحدة، من غير ما تلمس القديم
+    if (s.settings && s.settings.catsVersion !== 2) {
+      const have = {};
+      out.categories.forEach(function (c) { have[c.id] = true; });
+      defaultCategories().forEach(function (c) { if (!have[c.id]) out.categories.push(c); });
+      out.settings = Object.assign({}, out.settings, { catsVersion: 2 });
+    }
     // ترحيل: النسخ القديمة (v1) مكنش فيها يوميات ولا ملاحظات. بنضيفها من غير ما نلمس أي بيانات.
     if (!out.notes || typeof out.notes !== 'object' || Array.isArray(out.notes)) out.notes = {};
     out.version = VERSION;
@@ -1181,6 +1189,32 @@
 
     if (!activeTxns(s).length) {
       return { text: 'لسه مفيش معاملات مسجلة. سجّل أول مصروف أو دخل من زرار الإضافة، وبعدها أقدر أجاوبك على أي سؤال عن فلوسك.', kind: 'empty' };
+    }
+    // سؤال عن بند بالاسم اللي المستخدم كتبه (زي «صرفت كام في الدخان؟»)
+    const named = s.categories
+      .filter(function (c) { return c.kind === 'expense' && !c.archived && c.name.trim().length > 1; })
+      .filter(function (c) { return q.indexOf(c.name.trim()) !== -1; })
+      .sort(function (a, b) { return b.name.length - a.name.length; })[0];
+    if (named) {
+      const r = monthRange(m);
+      const br = categoryBreakdown(s, r.from, r.to, 'expense').filter(function (c) { return c.id === named.id; })[0];
+      const amount = br ? Math.abs(br.amount) : 0;
+      const prevR = monthRange(addMonths(m, -1));
+      const brPrev = categoryBreakdown(s, prevR.from, prevR.to, 'expense').filter(function (c) { return c.id === named.id; })[0];
+      const prevAmount = brPrev ? Math.abs(brPrev.amount) : 0;
+      if (!amount && !prevAmount) {
+        return { text: 'مفيش مصاريف مسجلة على «' + named.name + '» الشهر ده ولا الشهر اللي فات.', kind: 'category' };
+      }
+      const share = sum.expenses ? fmtPct(amount / sum.expenses) : '0%';
+      let t = 'صرفت على «' + named.name + '» ' + fmtMoney(amount) + ' الشهر ده' +
+        (sum.expenses ? ' (' + share + ' من مصروفك)' : '') + '.';
+      if (prevAmount) {
+        const d = (amount - prevAmount) / prevAmount;
+        t += ' الشهر اللي فات كان ' + fmtMoney(prevAmount) + ' (' + (d >= 0 ? '+' : '') + fmtPct(d) + ').';
+      } else if (amount) {
+        t += ' مفيش مصاريف على البند ده الشهر اللي فات.';
+      }
+      return { text: t, kind: 'category' };
     }
     if (has(['صرفت', 'مصاريف', 'صرف']) && !has(['أكتر', 'اكتر', 'أكبر', 'أقلل'])) {
       return {

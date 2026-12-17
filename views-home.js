@@ -29,9 +29,10 @@
     const ic = txnIcon(t);
     let title = t.note || E.TX_LABEL[t.type];
     if (t.type === 'transfer') title = t.note || ('تحويل إلى ' + C.accName(t.toAccountId));
+    const catPart = t.categoryId ? C.catName(t.categoryId) + ' · ' : '';
     const sub = t.type === 'debt_payment'
       ? ('أصل ' + C.bare(t.principal) + (t.interest ? ' + فايدة ' + C.bare(t.interest) : '') + (t.fees ? ' + رسوم ' + C.bare(t.fees) : ''))
-      : (E.TX_LABEL[t.type] + ' · ' + (t.type === 'transfer' ? C.accName(t.accountId) + ' → ' + C.accName(t.toAccountId) : C.accName(t.accountId)));
+      : (E.TX_LABEL[t.type] + ' · ' + catPart + (t.type === 'transfer' ? C.accName(t.accountId) + ' → ' + C.accName(t.toAccountId) : C.accName(t.accountId)));
     return '<div class="list-item">' +
       '<div class="li-icon ' + ic.cls + '">' + ic.ch + '</div>' +
       '<div class="li-body"><div class="li-title">' + C.esc(title) + '</div><div class="li-sub">' + C.esc(sub) + '</div></div>' +

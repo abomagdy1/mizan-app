@@ -76,22 +76,48 @@
       F.field('المبلغ (ج.م)', 'f-amount', F.amountInput('f-amount')) +
       F.field('التاريخ', 'f-date', F.dateInput('f-date', C.prefillDate || E.todayISO())) +
       F.field('الحساب', 'f-acc', '<select class="input" id="f-acc">' + F.accountOptions(isExp ? 'acc-cash' : 'acc-cash') + '</select>') +
-      F.field('التصنيف', 'f-cat', '<select class="input" id="f-cat">' + F.categoryOptions(isExp ? 'expense' : 'income') + '</select>') +
+      F.field('التصنيف', 'f-cat', '<select class="input" id="f-cat">' + F.categoryOptions(isExp ? 'expense' : 'income') +
+        '<option value="__new">+ تصنيف جديد…</option></select>') +
+      '<div id="f-cat-new-wrap" style="display:none">' +
+      F.field('اسم التصنيف الجديد', 'f-cat-new', F.input('f-cat-new', 'type="text" maxlength="40" placeholder="مثال: دخان، قهوة، مدرسة"'),
+        'هيتسجل باسمه في كل التقارير والتحليلات') + '</div>' +
       F.field('ملاحظة (اختياري)', 'f-note', F.input('f-note', 'type="text" maxlength="120" placeholder="' + (isExp ? 'سوبرماركت، بنزين…' : 'راتب الشهر…') + '"')) +
       '<div class="sheet-actions"><button class="btn" data-action="close-sheet">إلغاء</button>' +
-      '<button class="btn btn-primary" data-action="save-txn" data-id="' + type + '">حفظ</button></div>');
+      '<button class="btn btn-primary" data-action="save-txn" data-id="' + type + '">حفظ</button></div>', function () {
+      const sel = document.getElementById('f-cat');
+      const wrap = document.getElementById('f-cat-new-wrap');
+      if (sel && wrap) sel.addEventListener('change', function () {
+        wrap.style.display = sel.value === '__new' ? '' : 'none';
+        if (sel.value === '__new') { const i = document.getElementById('f-cat-new'); if (i) i.focus(); }
+      });
+    });
   };
 
   A['save-txn'] = function (el, type) {
     const amount = F.parseAmt('f-amount');
     if (amount === null) return;
     try {
-      const res = E.addTransaction(C.state, {
+      let base = C.state;
+      let catId = F.val('f-cat') || null;
+      if (catId === '__new') {
+        const name = (F.val('f-cat-new') || '').trim();
+        if (!name) { C.toast('اكتب اسم التصنيف الجديد', 'bad'); return; }
+        const existing = (base.categories || []).filter(function (c) {
+          return c.kind === (type === 'income' ? 'income' : 'expense') && c.name.trim() === name;
+        })[0];
+        if (existing) catId = existing.id;
+        else {
+          const created = E.addCategory(base, { name: name, kind: type === 'income' ? 'income' : 'expense' });
+          base = created.state;
+          catId = created.category.id;
+        }
+      }
+      const res = E.addTransaction(base, {
         type: type,
         date: F.val('f-date') || E.todayISO(),
         amount: amount,
         accountId: F.val('f-acc'),
-        categoryId: F.val('f-cat') || null,
+        categoryId: catId,
         note: F.val('f-note'),
         opId: E.uid('op')
       });
