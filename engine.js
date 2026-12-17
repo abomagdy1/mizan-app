@@ -139,19 +139,24 @@
   /* الحالة الابتدائية                                                    */
   /* ------------------------------------------------------------------ */
 
+  // العنصر الرابع true معناه تصنيف قديم مسحوب من قائمة الاختيار: بيظهر في التقارير
+  // والحركات القديمة بتاعته زي ما هي، بس مابيتعرضش في اختيار تصنيف جديد.
   const EXPENSE_CATEGORIES = [
     ['cat-food', 'أكل وشرب', 'essential'],
     ['cat-transport', 'مواصلات', 'essential'],
     ['cat-home', 'سكن وفواتير', 'essential'],
     ['cat-health', 'صحة', 'essential'],
-    ['cat-education', 'تعليم', 'essential'],
+    ['cat-education', 'تعليم', 'essential', true],
     ['cat-phone', 'اتصالات وإنترنت', 'essential'],
-    ['cat-debts', 'فوائد ورسوم', 'essential'],
+    ['cat-debts', 'فوائد ورسوم', 'essential', true],
     ['cat-smoke', 'دخان', 'discretionary'],
-    ['cat-shop', 'تسوق', 'discretionary'],
+    ['cat-personal', 'مصروف شخصي', 'discretionary'],
+    ['cat-shop', 'تسوق', 'discretionary', true],
     ['cat-fun', 'ترفيه وخروجات', 'discretionary'],
     ['cat-other', 'مصروفات أخرى', 'discretionary']
   ];
+  // التصنيفات اللي اتشالت من قائمة الاختيار (طلب أحمد ١٧ ديسمبر)
+  const RETIRED_CATEGORY_IDS = ['cat-education', 'cat-debts', 'cat-shop'];
 
   const INCOME_CATEGORIES = [
     ['inc-salary', 'راتب'],
@@ -163,7 +168,7 @@
 
   function defaultCategories() {
     return EXPENSE_CATEGORIES.map(function (c) {
-      return { id: c[0], name: c[1], kind: 'expense', essential: c[2] === 'essential', archived: false };
+      return { id: c[0], name: c[1], kind: 'expense', essential: c[2] === 'essential', archived: !!c[3] };
     }).concat(INCOME_CATEGORIES.map(function (c) {
       return { id: c[0], name: c[1], kind: 'income', essential: false, archived: false };
     }));
@@ -215,11 +220,23 @@
       if (!Array.isArray(out[k])) out[k] = [];
     });
     // ترحيل: تصنيفات افتراضية جديدة (زي «دخان») بتتضاف للنسخ الموجودة مرة واحدة، من غير ما تلمس القديم
-    if (s.settings && s.settings.catsVersion !== 2) {
+    // (٢) ضفت «دخان»، (٣) ضفت «مصروف شخصي» وشلت تعليم/فوائد ورسوم/تسوق من الاختيار
+    // مع إبقاء حركاتها القديمة كما هي (archived مش حذف).
+    if (s.settings && s.settings.catsVersion !== 3) {
       const have = {};
       out.categories.forEach(function (c) { have[c.id] = true; });
       defaultCategories().forEach(function (c) { if (!have[c.id]) out.categories.push(c); });
-      out.settings = Object.assign({}, out.settings, { catsVersion: 2 });
+      out.categories.forEach(function (c) {
+        if (RETIRED_CATEGORY_IDS.indexOf(c.id) !== -1) c.archived = true;
+      });
+      // ترتيب البنود الافتراضية زي قائمة الاختيار، والتصنيفات اللي هو كتبها بعدهم
+      const order = {};
+      EXPENSE_CATEGORIES.concat(INCOME_CATEGORIES).forEach(function (c, i) { order[c[0]] = i; });
+      const isDefault = function (c) { return order[c.id] !== undefined; };
+      out.categories = out.categories.filter(isDefault)
+        .sort(function (a, b) { return order[a.id] - order[b.id]; })
+        .concat(out.categories.filter(function (c) { return !isDefault(c); }));
+      out.settings = Object.assign({}, out.settings, { catsVersion: 3 });
     }
     // ترحيل: النسخ القديمة (v1) مكنش فيها يوميات ولا ملاحظات. بنضيفها من غير ما نلمس أي بيانات.
     if (!out.notes || typeof out.notes !== 'object' || Array.isArray(out.notes)) out.notes = {};
@@ -1178,6 +1195,31 @@
   /* المساعد المحلي                                                      */
   /* ------------------------------------------------------------------ */
 
+  // بيدوّر على بند مصروف مذكور في السؤال. بيتقبل «ال» التعريف («الدخان» = «دخان»)
+  // وكلمات البند لوحدهما («الأكل» = «أكل وشرب»)، وبياخد أطول تطابق.
+  const CAT_STOPWORDS = ['مصروف', 'مصروفات', 'أخرى', 'اخرى', 'وغيرها', 'دخل', 'بند', 'الشهر'];
+  function stripAl(t) {
+    return String(t || '').replace(/(^|[\s«»"'.,،؟?])ال/g, '$1');
+  }
+  function findNamedCategory(categories, question) {
+    const qq = stripAl(question);
+    let best = null, bestLen = 0;
+    categories.forEach(function (c) {
+      if (c.kind !== 'expense' || !c.name || c.name.trim().length < 2) return;
+      const full = stripAl(c.name.trim());
+      let hit = full.length;
+      if (qq.indexOf(full) === -1) {
+        hit = 0;
+        full.split(/[\s]+/).forEach(function (w) {
+          if (w.length < 3 || CAT_STOPWORDS.indexOf(w) !== -1) return;
+          if (qq.indexOf(w) !== -1 && w.length > hit) hit = w.length;
+        });
+      }
+      if (hit > bestLen) { bestLen = hit; best = c; }
+    });
+    return best;
+  }
+
   function assistantAnswer(state, question, today) {
     const s = ensureShape(state);
     const q = normalizeDigits(String(question || '')).replace(/[؟?]/g, ' ').trim();
@@ -1191,10 +1233,7 @@
       return { text: 'لسه مفيش معاملات مسجلة. سجّل أول مصروف أو دخل من زرار الإضافة، وبعدها أقدر أجاوبك على أي سؤال عن فلوسك.', kind: 'empty' };
     }
     // سؤال عن بند بالاسم اللي المستخدم كتبه (زي «صرفت كام في الدخان؟»)
-    const named = s.categories
-      .filter(function (c) { return c.kind === 'expense' && !c.archived && c.name.trim().length > 1; })
-      .filter(function (c) { return q.indexOf(c.name.trim()) !== -1; })
-      .sort(function (a, b) { return b.name.length - a.name.length; })[0];
+    const named = findNamedCategory(s.categories, q);
     if (named) {
       const r = monthRange(m);
       const br = categoryBreakdown(s, r.from, r.to, 'expense').filter(function (c) { return c.id === named.id; })[0];
