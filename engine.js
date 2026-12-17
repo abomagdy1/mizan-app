@@ -606,19 +606,29 @@
     return res;
   }
 
-  function nextInstallmentDate(state, debtId) {
+  function nextInstallmentDate(state, debtId, today) {
     const s = ensureShape(state);
     const debt = debtOf(s, debtId);
     if (!debt) return null;
-    const payments = debtPayments(s, debtId).filter(function (t) { return t.principal > 0; });
+    const t = today || todayISO();
+    // تاريخ استحقاق صريح بياخد الأولوية دايمًا
+    if (debt.dueDate && debt.dueDate >= t) return debt.dueDate;
+    const payments = debtPayments(s, debtId).filter(function (tx) { return tx.principal > 0; });
+    let next;
     if (!payments.length) {
-      if (debt.dueDate) return debt.dueDate;
       const prepaidCount = debt.installment ? Math.floor((debt.prepaid || 0) / debt.installment) : 0;
-      if (prepaidCount > 0 && debt.startDate) return addMonthsToDate(debt.startDate, prepaidCount);
-      return debt.startDate || null;
+      next = debt.startDate ? addMonthsToDate(debt.startDate, prepaidCount) : null;
+    } else {
+      const last = payments.map(function (tx) { return tx.date; }).sort().pop();
+      next = addMonthsToDate(last, 1);
     }
-    const last = payments.map(function (t) { return t.date; }).sort().pop();
-    return addMonthsToDate(last, 1);
+    if (!next) return null;
+    // أقساط شهرية: لو التاريخ اللي طلع فات، القسط الجاي هو أول شهر جاي مش متسدد
+    if (next < t && (debt.installment || 0) > 0 && !debt.dueDate) {
+      let guard = 0;
+      while (next < t && guard < 600) { next = addMonthsToDate(next, 1); guard++; }
+    }
+    return next;
   }
 
   function debtCashInTxn(state, debtId) {
